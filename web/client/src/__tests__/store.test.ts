@@ -156,3 +156,15 @@ describe("parsePort", () => {
     expect(parsePort("99999")).toBeNull();
   });
 });
+
+describe("usage sampling status", () => {
+  it("shows Starting while asked, the server's Live once it samples, and Paused once stopped", () => {
+    const asked = reducer(initialState, { type: "usage-wanted", on: true });
+    expect(asked.usage.status).toEqual({ text: "Starting…", tone: "pending" });
+    const live = reducer(asked, { type: "server", event: { type: "usage_status", text: "Live · 2 s", tone: "online" } });
+    expect(live.usage.status.text).toBe("Live · 2 s");
+    // Asking again while it already samples keeps the server's word.
+    expect(reducer(live, { type: "usage-wanted", on: true }).usage.status.text).toBe("Live · 2 s");
+    expect(reducer(live, { type: "usage-wanted", on: false }).usage.status).toEqual({ text: "Paused", tone: "idle" });
+  });
+});

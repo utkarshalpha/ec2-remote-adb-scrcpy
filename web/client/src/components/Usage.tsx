@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { USAGE_HISTORY } from "../lib/store";
 import { USAGE_KEYS, type Tone, type UsageKey, type UsagePayload } from "../lib/protocol";
+import { Spinner } from "./Icon";
 import { StatusPill } from "./Panels";
 
 const LABELS: Record<UsageKey, string> = {
@@ -88,20 +89,24 @@ export function UsagePanel({
               <button role="tab" aria-selected={selected === key} className={`metric-${key}`} onClick={() => setSelected(key)}>
                 <span className="swatch" />
                 <span className="usage-name">{LABELS[key]}</span>
-                <span className="usage-row">{latest?.rows[key] ?? "—"}</span>
+                <span className="usage-row">{latest?.rows[key] ?? "…"}</span>
               </button>
             </li>
           ))}
         </ul>
         <div className="usage-detail">
-          <div className="usage-head">
-            <strong className="usage-big">{view?.big ?? "—"}</strong>
-            <span className="secondary">{view?.subtitle}</span>
-          </div>
-          <div className="graph-caption">
-            <span>{view?.top_left}</span>
-            <span>{view?.top_right}</span>
-          </div>
+          {view && (
+            <>
+              <div className="usage-head">
+                <strong className="usage-big">{view.big}</strong>
+                <span className="secondary">{view.subtitle}</span>
+              </div>
+              <div className="graph-caption">
+                <span>{view.top_left}</span>
+                <span>{view.top_right}</span>
+              </div>
+            </>
+          )}
           {hasData ? (
             <Graph
               metric={selected}
@@ -110,7 +115,10 @@ export function UsagePanel({
               maximum={maximum}
             />
           ) : (
-            <div className="graph empty">{view?.message ?? "Collecting the first readings…"}</div>
+            <div className="graph is-empty">
+              {status.tone === "pending" && <Spinner size={14} />}
+              <span>{view?.message || (status.tone === "idle" ? "Sampling is paused." : "Waiting for the first reading…")}</span>
+            </div>
           )}
           {view?.capacity != null && (
             <div className={`capacity metric-${selected}`}>

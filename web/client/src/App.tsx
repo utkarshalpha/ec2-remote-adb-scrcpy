@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { EventsClient } from "./lib/events";
 import { CONFIRM_OPERATIONS, type Command, type OperationName, type ServerInfo } from "./lib/protocol";
 import { initialState, isConnecting, parsePort, reducer } from "./lib/store";
+import { deviceTitle, mirrorToggle, presetShortName } from "./lib/view";
 import { EmptyState, useElapsed } from "./components/Connect";
 import { ConfirmSheet, KeySheet, LogPanel, Popover, Toasts } from "./components/Extras";
 import { Icon } from "./components/Icon";
@@ -99,7 +100,9 @@ export default function App() {
   const connectionOpen = state.connection === "open";
   const usageWanted = inspectorOpen && tab === "usage" && !hidden;
   useEffect(() => {
-    if (connectionOpen) eventsRef.current?.send({ cmd: "usage", on: usageWanted });
+    if (connectionOpen && eventsRef.current?.send({ cmd: "usage", on: usageWanted })) {
+      dispatch({ type: "usage-wanted", on: usageWanted });
+    }
   }, [usageWanted, connectionOpen]);
 
   const chooseTab = (next: Tab) => {
@@ -178,8 +181,9 @@ export default function App() {
   const confirm = confirming ? CONFIRM_OPERATIONS[confirming] : undefined;
   const elapsed = useElapsed(state.connect.startedAt, connecting);
   const progressLine = connecting ? (state.log[state.log.length - 1] ?? "") : "";
-  const deviceName = snapshot?.identity?.label ?? snapshot?.devices.find((d) => d.address === snapshot.device)?.label ?? "Device";
-  const title = ready ? deviceName : connecting ? "Connecting…" : "No device";
+  const title = ready ? deviceTitle(snapshot) : connecting ? "Connecting…" : "No device";
+  const presetLabel = snapshot?.presets.find((p) => p.name === snapshot.preset)?.label ?? snapshot?.preset ?? "";
+  const toggle = mirrorToggle(mirror.running);
   const route = snapshot?.route && snapshot.route !== "Not connected" ? snapshot.route : "";
 
   const form = {
@@ -209,14 +213,10 @@ export default function App() {
               <StatusPill text={state.tunnel.text} tone={state.tunnel.tone} busy={connecting} />
             </span>
             {ready && (
-              <>
-                <button className="icon-button" title="Refresh devices" aria-label="Refresh devices" onClick={() => send({ cmd: "refresh" })}>
-                  <Icon name="refresh" size={16} />
-                </button>
-                <button className="icon-button" title="Disconnect" aria-label="Disconnect" onClick={disconnect}>
-                  <Icon name="unplug" size={16} />
-                </button>
-              </>
+              <button className="tb-button" title="Disconnect from this device" onClick={disconnect}>
+                <Icon name="unplug" size={16} />
+                <span>Disconnect</span>
+              </button>
             )}
           </div>
 
@@ -240,23 +240,27 @@ export default function App() {
             )}
             {ready && snapshot && (
               <span className="anchor">
-                <select
-                  className="tb-select preset"
-                  aria-label="Stream quality"
-                  title={snapshot.presets.find((p) => p.name === snapshot.preset)?.label ?? "Stream quality"}
-                  value={snapshot.preset}
-                  onChange={(event) => {
-                    send({ cmd: "preset", name: event.target.value });
-                    if (event.target.value === "Custom") setCustomOpen(true);
-                  }}
-                >
-                  {snapshot.presets.map((preset) => (
-                    <option key={preset.name} value={preset.name} title={preset.label}>
-                      {/* name, size and frame rate; bitrate and codec stay in the tooltip */}
-                      {preset.label.split(" · ").slice(0, 3).join(" · ")}
-                    </option>
-                  ))}
-                </select>
+                <span className="preset-control" title={presetLabel}>
+                  <span className="preset-name" aria-hidden="true">
+                    {presetShortName(presetLabel, snapshot.preset)}
+                  </span>
+                  <Icon name="chevron" size={14} />
+                  <select
+                    className="preset-select"
+                    aria-label={`Stream quality: ${presetLabel}`}
+                    value={snapshot.preset}
+                    onChange={(event) => {
+                      send({ cmd: "preset", name: event.target.value });
+                      if (event.target.value === "Custom") setCustomOpen(true);
+                    }}
+                  >
+                    {snapshot.presets.map((preset) => (
+                      <option key={preset.name} value={preset.name}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </span>
                 {snapshot.preset === "Custom" && (
                   <button
                     className="icon-button"
@@ -274,22 +278,19 @@ export default function App() {
               </span>
             )}
 
-            {ready && (mirror.running ? (
-              <button className="tb-button" onClick={() => screenRef.current?.stop()} title="Stop the mirror">
-                <Icon name="stop" size={16} />
-                <span>Stop</span>
-              </button>
-            ) : (
+            {ready && (
+              // Not prominent: while idle, the screen's own "Start mirror" is the one primary action.
               <button
-                className={`tb-button${ready ? " prominent" : ""}`}
-                onClick={() => screenRef.current?.start()}
-                disabled={!ready || !mirror.supported}
-                title="Start the mirror"
+                className={`tb-button${mirror.running ? " is-on" : ""}`}
+                onClick={() => (toggle.action === "stop" ? screenRef.current?.stop() : screenRef.current?.start())}
+                disabled={!mirror.supported}
+                title={toggle.title}
+                aria-pressed={mirror.running}
               >
-                <Icon name="play_mirror" size={16} />
-                <span>Mirror</span>
+                <Icon name={toggle.icon} size={16} />
+                <span>{toggle.label}</span>
               </button>
-            ))}
+            )}
             {ready && (
               <>
                 <button
@@ -344,7 +345,6 @@ export default function App() {
         <Screen
           ref={screenRef}
           deviceReady={ready}
-          deviceName={deviceName}
           mirrorState={state.mirror.state}
           mirrorDetail={state.mirror.detail}
           restartToken={state.mirrorRestart}
@@ -384,7 +384,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        {ready && snapshot && tab !== "log" && <DeviceCard snapshot={snapshot} />}
+        {ready && snapshot && tab !== "log" && <DeviceCard snapshot={snapshot} onRefresh={() => send({ cmd: "refresh" })} />}
         <div
           className={`inspector-body${tab === "log" ? " is-log" : ""}`}
           role="tabpanel"

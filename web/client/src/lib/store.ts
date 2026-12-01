@@ -81,6 +81,7 @@ export type Action =
   | { type: "connection"; connection: Connection }
   | { type: "connect-request"; port: string; at: number }
   | { type: "disconnect-request" }
+  | { type: "usage-wanted"; on: boolean }
   | { type: "toast"; level: string; text: string }
   | { type: "dismiss-toast"; id: number }
   | { type: "clear-log" }
@@ -142,6 +143,16 @@ export function reducer(state: State, action: Action): State {
         connect: { phase: "requested", port: action.port, startedAt: action.at, error: null },
         tunnel: { text: "Connecting…", tone: "pending" },
       };
+    case "usage-wanted": {
+      // The server reports Live / Retrying / No device while it samples, but
+      // says nothing when sampling stops; the page knows, since it asked.
+      const status = action.on
+        ? state.usage.status.tone === "idle"
+          ? { text: "Starting…", tone: "pending" }
+          : state.usage.status
+        : { text: "Paused", tone: "idle" };
+      return { ...state, usage: { ...state.usage, status } };
+    }
     case "disconnect-request":
       return { ...state, connect: { ...idleAttempt, port: state.connect.port } };
     case "toast":

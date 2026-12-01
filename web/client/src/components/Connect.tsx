@@ -94,7 +94,7 @@ export function EmptyState({
   const failed = attempt.phase === "failed";
   const shownPort = attempt.port.trim() || form.port.trim();
   return (
-    <section className="empty glass" aria-labelledby="empty-title" aria-live="polite">
+    <section className="empty-state glass" aria-labelledby="empty-title" aria-live="polite">
       <div className={`empty-mark${connecting ? " is-busy" : failed ? " is-failed" : ""}`} aria-hidden="true">
         <Icon name={failed ? "unplug" : "tv"} size={30} />
       </div>

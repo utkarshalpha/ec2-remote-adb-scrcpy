@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Command, OperationName, Snapshot, Tone } from "../lib/protocol";
 import type { Download } from "../lib/store";
+import { sessionCountdown } from "../lib/view";
 import { Icon, Spinner } from "./Icon";
 
 type Send = (command: Command) => void;
@@ -196,16 +197,12 @@ export function RemotePanel({ ready, send, runOp }: { ready: boolean; send: Send
           </form>
         )}
       </div>
-      <p className="remote-tip">
-        <Icon name="info" size={14} />
-        <span>Click the screen to type into the device: arrows move, Enter selects, Esc is Back.</span>
-      </p>
     </div>
   );
 }
 
 // ---------------------------------------------------------------- device --
-export function DeviceCard({ snapshot }: { snapshot: Snapshot }) {
+export function DeviceCard({ snapshot, onRefresh }: { snapshot: Snapshot; onRefresh(): void }) {
   const identity = snapshot.identity;
   const caps = snapshot.capabilities;
   const label = identity?.label ?? snapshot.devices.find((d) => d.address === snapshot.device)?.label ?? snapshot.device ?? "";
@@ -232,6 +229,14 @@ export function DeviceCard({ snapshot }: { snapshot: Snapshot }) {
           </span>
         )}
       </div>
+      <button
+        className="icon-button small device-refresh"
+        title="Read the device again (after it restarts or drops off)"
+        aria-label="Refresh the device"
+        onClick={onRefresh}
+      >
+        <Icon name="refresh" size={14} />
+      </button>
     </div>
   );
 }
@@ -296,6 +301,7 @@ export function ToolsPanel({
 }) {
   const off = !ready;
   const uploadOff = off || Boolean(upload);
+  const countdown = sessionCountdown(sessionStatus);
   return (
     <div className="stack">
       <Group title="Install">
@@ -329,11 +335,15 @@ export function ToolsPanel({
         <div className="action-grid">
           <Action icon="sparkle" label="CleanUp" onClick={() => runOp("open_cleanup")} disabled={off} />
           <Action icon="bag" label="Store" onClick={() => runOp("open_store")} disabled={off} />
-          {showLaunchClaude && (
-            <Action icon="terminal" label="Launch Claude" onClick={() => runOp("launch_claude")} disabled={off} />
-          )}
         </div>
       </Group>
+      {showLaunchClaude && (
+        <Group title="On this computer">
+          <div className="action-grid">
+            <Action icon="terminal" label="Launch Claude" onClick={() => runOp("launch_claude")} disabled={off} />
+          </div>
+        </Group>
+      )}
       <Group title="Diagnostic session">
         <div className="session">
           <button
@@ -345,8 +355,15 @@ export function ToolsPanel({
             <span>{capture.text}</span>
           </button>
           <div className="session-text">
-            <strong>{sessionStatus}</strong>
-            {sessionDetail && <span>{sessionDetail}</span>}
+            {capture.running && countdown ? (
+              <span className="countdown" aria-label={`${countdown} left`}>
+                {countdown}
+                <small>left</small>
+              </span>
+            ) : (
+              <span className="session-status">{sessionStatus}</span>
+            )}
+            {sessionDetail && <span className="session-detail">{sessionDetail}</span>}
           </div>
         </div>
       </Group>

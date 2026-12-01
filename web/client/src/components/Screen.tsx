@@ -3,6 +3,7 @@ import { toDevice, wheelToScroll } from "../lib/coords";
 import { mapKey } from "../lib/keys";
 import { MirrorClient, webCodecsSupported } from "../lib/mirror";
 import { KEY_DOWN, KEY_UP, MOTION_DOWN, MOTION_MOVE, MOTION_UP } from "../lib/protocol";
+import { formatReading, markScreenHintSeen, screenHintSeen, StreamMeter, type StreamReading } from "../lib/view";
 import { Icon, Spinner } from "./Icon";
 
 export type AudioState = "none" | "muted" | "on";
@@ -25,7 +26,6 @@ export interface ScreenHandle {
 
 interface Props {
   deviceReady: boolean;
-  deviceName: string;
   mirrorState: string;
   mirrorDetail: string;
   restartToken: number;
@@ -34,7 +34,7 @@ interface Props {
 }
 
 export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
-  { deviceReady, deviceName, mirrorState, mirrorDetail, restartToken, onToast, onStatus },
+  { deviceReady, mirrorState, mirrorDetail, restartToken, onToast, onStatus },
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -45,6 +45,8 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
   const [localState, setLocalState] = useState<string>("stopped");
   const [audio, setAudio] = useState<AudioState>("none");
   const supported = webCodecsSupported();
+  const [hintSeen, setHintSeen] = useState(() => screenHintSeen());
+  const [reading, setReading] = useState<StreamReading | null>(null);
 
   const toastRef = useRef(onToast);
   toastRef.current = onToast;
@@ -86,6 +88,30 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
 
   const running = localState === "running" || localState === "starting";
   const starting = localState === "starting" || (running && size.width === 0);
+  const streaming = running && !starting;
+
+  // The readout: what this browser actually receives and paints, once a second.
+  useEffect(() => {
+    if (!streaming) {
+      setReading(null);
+      return;
+    }
+    const meter = new StreamMeter();
+    const tick = () => {
+      const client = clientRef.current;
+      if (client) setReading(meter.sample(client.counters, performance.now()));
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [streaming]);
+
+  const dismissHint = useCallback(() => {
+    setHintSeen((seen) => {
+      if (!seen) markScreenHintSeen();
+      return true;
+    });
+  }, []);
 
   useEffect(() => {
     onStatus({ supported, running, starting, audio });
@@ -144,6 +170,7 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.focus();
+    if (clientRef.current?.running) dismissHint();
     if (event.button === 2) {
       clientRef.current?.send({ t: "back", a: KEY_DOWN });
       pressed.current = "back";
@@ -184,6 +211,7 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
     if (!client?.running) return;
     const action = mapKey(event);
     if (!action) return;
+    if (down) dismissHint();
     if (action.kind === "paste") return; // handled by the paste event
     event.preventDefault();
     if (action.kind === "text") {
@@ -237,12 +265,9 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
         />
         {message && deviceReady && (
           <div className="screen-message">
-            <span className="screen-device">
-              <Icon name="tv" size={16} /> {deviceName}
-            </span>
             <p>{message}</p>
             {supported && !starting && (
-              <button className="capsule" onClick={start}>
+              <button className="capsule prominent" onClick={start}>
                 <Icon name={failed ? "refresh" : "play_mirror"} size={16} />
                 {failed ? "Try again" : "Start mirror"}
               </button>
@@ -250,10 +275,21 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
             {starting && <Spinner size={22} />}
           </div>
         )}
+        {streaming && (
+          <span className="stream-readout" role="status" aria-label={`Stream: ${formatReading(size.width, size.height, reading)}`}>
+            {formatReading(size.width, size.height, reading)}
+          </span>
+        )}
       </div>
-      {deviceReady && (
+      {deviceReady && streaming && !hintSeen && (
         <p className="screen-hint">
-          Click to tap · drag to swipe · right-click for Back · wheel to scroll · type while the screen has focus · Ctrl+V pastes
+          <span>
+            Click to tap · drag to swipe · right-click or Esc for Back · arrows and Enter move and select · wheel to scroll ·
+            Ctrl+V pastes
+          </span>
+          <button className="icon-button small" aria-label="Hide this tip" title="Hide this tip" onClick={dismissHint}>
+            <Icon name="close" size={14} />
+          </button>
         </p>
       )}
     </section>
