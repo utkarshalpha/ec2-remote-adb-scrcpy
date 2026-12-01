@@ -85,6 +85,11 @@ class Settings:
 settings = Settings()
 app = FastAPI(title="Convrse Device Control", docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+# The browser app built from web/client (npm run build). Without a build the
+# older static page is served instead.
+CLIENT_DIST = HERE / "client" / "dist"
+if (CLIENT_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=CLIENT_DIST / "assets"), name="assets")
 sessions: dict[str, OperatorSession] = {}
 sockets: dict[str, set[WebSocket]] = {}
 last_seen: dict[str, float] = {}
@@ -151,16 +156,22 @@ async def _safe_send(socket, text):
 
 
 # ----------------------------------------------------------------- pages --
+def _index_html() -> str:
+    built = CLIENT_DIST / "index.html"
+    page = built if built.is_file() else HERE / "static" / "index.html"
+    return page.read_text(encoding="utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     token = request.cookies.get(COOKIE)
     if settings.mode == MODE_LOCAL and not _unsign(token):
-        response = HTMLResponse((HERE / "static" / "index.html").read_text(encoding="utf-8"))
+        response = HTMLResponse(_index_html())
         response.set_cookie(COOKIE, _new_token(getpass.getuser()), httponly=True, samesite="strict")
         return response
     if not _unsign(token):
         return RedirectResponse("/login")
-    return HTMLResponse((HERE / "static" / "index.html").read_text(encoding="utf-8"))
+    return HTMLResponse(_index_html())
 
 
 @app.get("/login", response_class=HTMLResponse)

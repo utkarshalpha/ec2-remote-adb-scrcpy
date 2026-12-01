@@ -41,3 +41,7 @@ CDC Sessions/
 ProjectSignal_AI_Product_Blueprint.docx
 webrtc-audio-trial/
 vlc-help.txt
+
+# Web console client (npm install / npm run build in web/client)
+node_modules/
+web/client/dist/
