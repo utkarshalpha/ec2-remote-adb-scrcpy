@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Toast } from "../lib/store";
 import { Icon } from "./Icon";
 
-// ------------------------------------------------------------ log drawer --
-export function LogDrawer({
+// ------------------------------------------------------------- log panel --
+/** The command log, as the inspector's Log tab. */
+export function LogPanel({
   lines,
   onClear,
   onToast,
@@ -12,14 +13,13 @@ export function LogDrawer({
   onClear(): void;
   onToast(level: string, text: string): void;
 }) {
-  const [open, setOpen] = useState(false);
   const bodyRef = useRef<HTMLPreElement>(null);
   const atBottom = useRef(true);
 
   useEffect(() => {
     const body = bodyRef.current;
-    if (open && body && atBottom.current) body.scrollTop = body.scrollHeight;
-  }, [lines, open]);
+    if (body && atBottom.current) body.scrollTop = body.scrollHeight;
+  }, [lines]);
 
   const text = () => lines.join("\n");
   const copy = () =>
@@ -36,47 +36,36 @@ export function LogDrawer({
     link.click();
     URL.revokeObjectURL(link.href);
   };
-  const last = lines[lines.length - 1] ?? "No commands yet";
 
   return (
-    <section className={`log-drawer glass${open ? " is-open" : ""}`} aria-label="Command log">
-      <header>
-        <button className="log-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name="terminal" size={16} />
-          <span className="log-title">Command log</span>
-          <span className="count">{lines.length}</span>
-          {!open && <span className="log-last">{last}</span>}
-          <span className={`chev${open ? " is-open" : ""}`}>
-            <Icon name="up" size={14} />
-          </span>
-        </button>
-        {open && (
-          <span className="log-actions">
-            <button className="icon-button" title="Copy the log" aria-label="Copy the log" onClick={copy}>
-              <Icon name="copy" size={16} />
-            </button>
-            <button className="icon-button" title="Save the log…" aria-label="Save the log" onClick={save}>
-              <Icon name="download" size={16} />
-            </button>
-            <button className="icon-button" title="Clear the log" aria-label="Clear the log" onClick={onClear}>
-              <Icon name="trash" size={16} />
-            </button>
-          </span>
-        )}
+    <section className="log-panel" aria-label="Command log">
+      <header className="log-head">
+        <span className="secondary">
+          {lines.length} {lines.length === 1 ? "line" : "lines"}
+        </span>
+        <span className="log-actions">
+          <button className="icon-button" title="Copy the log" aria-label="Copy the log" onClick={copy} disabled={!lines.length}>
+            <Icon name="copy" size={16} />
+          </button>
+          <button className="icon-button" title="Save the log…" aria-label="Save the log" onClick={save} disabled={!lines.length}>
+            <Icon name="download" size={16} />
+          </button>
+          <button className="icon-button" title="Clear the log" aria-label="Clear the log" onClick={onClear} disabled={!lines.length}>
+            <Icon name="trash" size={16} />
+          </button>
+        </span>
       </header>
-      {open && (
-        <pre
-          ref={bodyRef}
-          className="log"
-          tabIndex={0}
-          onScroll={(event) => {
-            const el = event.currentTarget;
-            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
-        >
-          {lines.join("\n")}
-        </pre>
-      )}
+      <pre
+        ref={bodyRef}
+        className="log"
+        tabIndex={0}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+      >
+        {lines.length ? lines.join("\n") : "Commands and their output appear here."}
+      </pre>
     </section>
   );
 }

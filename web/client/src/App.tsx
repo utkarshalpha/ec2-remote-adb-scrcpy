@@ -2,20 +2,21 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { EventsClient } from "./lib/events";
 import { CONFIRM_OPERATIONS, type Command, type OperationName, type ServerInfo } from "./lib/protocol";
 import { initialState, isConnecting, parsePort, reducer } from "./lib/store";
-import { ConnectForm, EmptyState, useElapsed } from "./components/Connect";
-import { ConfirmSheet, KeySheet, LogDrawer, Popover, Toasts } from "./components/Extras";
+import { EmptyState, useElapsed } from "./components/Connect";
+import { ConfirmSheet, KeySheet, LogPanel, Popover, Toasts } from "./components/Extras";
 import { Icon } from "./components/Icon";
-import { AppsPanel, CustomStream, DisplayPanel, RemotePanel, StatusPill, ToolsPanel } from "./components/Panels";
+import { AppsPanel, CustomStream, DeviceCard, DisplayPanel, RemotePanel, StatusPill, ToolsPanel } from "./components/Panels";
 import { Screen, type MirrorStatus, type ScreenHandle } from "./components/Screen";
 import { UsagePanel } from "./components/Usage";
 
-type Tab = "remote" | "apps" | "tools" | "display" | "usage";
+type Tab = "remote" | "apps" | "tools" | "display" | "usage" | "log";
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
   { id: "remote", label: "Remote", icon: "remote" },
   { id: "apps", label: "Apps", icon: "apps" },
   { id: "tools", label: "Tools", icon: "tools" },
   { id: "display", label: "Display", icon: "shield" },
   { id: "usage", label: "Usage", icon: "chart" },
+  { id: "log", label: "Log", icon: "terminal" },
 ];
 
 function remembered<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
@@ -199,140 +200,145 @@ export default function App() {
         <span className="blob b3" />
       </div>
 
-      <header className="toolbar glass" role="toolbar" aria-label="Device Control">
-        <div className="tb-group tb-title">
-          <img src="/static/convrse-logo.png" alt="Convrse" className="logo" />
-          <div className="title-text">
+      <div className="topbar">
+        <header className="toolbar glass" role="toolbar" aria-label="Device Control">
+          <div className="tb-group tb-title">
+            <img src="/static/convrse-logo.png" alt="Convrse" className="logo" />
             <h1 title={snapshot?.identity?.details ?? undefined}>{title}</h1>
-            <span className="subtitle" title={route || undefined}>
-              {route || (snapshot?.identity?.details ?? "Device Control")}
+            <span title={route || undefined}>
+              <StatusPill text={state.tunnel.text} tone={state.tunnel.tone} busy={connecting} />
             </span>
+            {ready && (
+              <>
+                <button className="icon-button" title="Refresh devices" aria-label="Refresh devices" onClick={() => send({ cmd: "refresh" })}>
+                  <Icon name="refresh" size={16} />
+                </button>
+                <button className="icon-button" title="Disconnect" aria-label="Disconnect" onClick={disconnect}>
+                  <Icon name="unplug" size={16} />
+                </button>
+              </>
+            )}
           </div>
-        </div>
 
-        <div className="tb-group tb-connect">
-          <StatusPill text={state.tunnel.text} tone={state.tunnel.tone} busy={connecting} />
-          {/* Before a device answers, the empty state carries the one Connect button. */}
-          {ready && <ConnectForm {...form} />}
-          {connected && (
-            <button className="icon-button" title="Refresh devices" aria-label="Refresh devices" onClick={() => send({ cmd: "refresh" })}>
-              <Icon name="refresh" size={16} />
-            </button>
-          )}
-        </div>
+          {ready && <span className="tb-divider" aria-hidden="true" />}
 
-        <div className="tb-group tb-view">
-          {ready && snapshot && snapshot.devices.length > 1 && (
-            <select
-              className="tb-select"
-              aria-label="Device"
-              title="Device"
-              value={snapshot.device ?? ""}
-              onChange={(event) => send({ cmd: "select_device", address: event.target.value || null })}
-            >
-              {snapshot.devices.map((device) => (
-                <option key={device.address} value={device.address}>
-                  {device.label}
-                </option>
-              ))}
-            </select>
-          )}
-          {ready && snapshot && (
-            <span className="anchor">
+          <div className="tb-group tb-view">
+            {ready && snapshot && snapshot.devices.length > 1 && (
               <select
-                className="tb-select preset"
-                aria-label="Stream quality"
-                title="Stream quality"
-                value={snapshot.preset}
-                onChange={(event) => {
-                  send({ cmd: "preset", name: event.target.value });
-                  if (event.target.value === "Custom") setCustomOpen(true);
-                }}
+                className="tb-select"
+                aria-label="Device"
+                title="Device"
+                value={snapshot.device ?? ""}
+                onChange={(event) => send({ cmd: "select_device", address: event.target.value || null })}
               >
-                {snapshot.presets.map((preset) => (
-                  <option key={preset.name} value={preset.name}>
-                    {preset.label}
+                {snapshot.devices.map((device) => (
+                  <option key={device.address} value={device.address}>
+                    {device.label}
                   </option>
                 ))}
               </select>
-              {snapshot.preset === "Custom" && (
+            )}
+            {ready && snapshot && (
+              <span className="anchor">
+                <select
+                  className="tb-select preset"
+                  aria-label="Stream quality"
+                  title={snapshot.presets.find((p) => p.name === snapshot.preset)?.label ?? "Stream quality"}
+                  value={snapshot.preset}
+                  onChange={(event) => {
+                    send({ cmd: "preset", name: event.target.value });
+                    if (event.target.value === "Custom") setCustomOpen(true);
+                  }}
+                >
+                  {snapshot.presets.map((preset) => (
+                    <option key={preset.name} value={preset.name} title={preset.label}>
+                      {/* name, size and frame rate; bitrate and codec stay in the tooltip */}
+                      {preset.label.split(" · ").slice(0, 3).join(" · ")}
+                    </option>
+                  ))}
+                </select>
+                {snapshot.preset === "Custom" && (
+                  <button
+                    className="icon-button"
+                    title="Custom stream settings…"
+                    aria-label="Custom stream settings"
+                    aria-expanded={customOpen}
+                    onClick={() => setCustomOpen(!customOpen)}
+                  >
+                    <Icon name="slider" size={16} />
+                  </button>
+                )}
+                <Popover open={customOpen && snapshot.preset === "Custom"} onClose={closeCustom}>
+                  <CustomStream snapshot={snapshot} send={send} onDone={closeCustom} />
+                </Popover>
+              </span>
+            )}
+
+            {ready && (mirror.running ? (
+              <button className="tb-button" onClick={() => screenRef.current?.stop()} title="Stop the mirror">
+                <Icon name="stop" size={16} />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                className={`tb-button${ready ? " prominent" : ""}`}
+                onClick={() => screenRef.current?.start()}
+                disabled={!ready || !mirror.supported}
+                title="Start the mirror"
+              >
+                <Icon name="play_mirror" size={16} />
+                <span>Mirror</span>
+              </button>
+            ))}
+            {ready && (
+              <>
                 <button
                   className="icon-button"
-                  title="Custom stream settings…"
-                  aria-label="Custom stream settings"
-                  aria-expanded={customOpen}
-                  onClick={() => setCustomOpen(!customOpen)}
+                  onClick={() => screenRef.current?.toggleAudio()}
+                  disabled={mirror.audio === "none"}
+                  title={mirror.audio === "none" ? "No device audio" : mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
+                  aria-label={mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
+                  aria-pressed={mirror.audio === "on"}
                 >
-                  <Icon name="slider" size={16} />
+                  <Icon name={mirror.audio === "on" ? "sound" : "mute"} size={16} />
                 </button>
-              )}
-              <Popover open={customOpen && snapshot.preset === "Custom"} onClose={closeCustom}>
-                <CustomStream snapshot={snapshot} send={send} onDone={closeCustom} />
-              </Popover>
-            </span>
-          )}
-
-          <span className="tb-divider" aria-hidden="true" />
-
-          {mirror.running ? (
-            <button className="tb-button" onClick={() => screenRef.current?.stop()} title="Stop the mirror">
-              <Icon name="stop" size={16} />
-              <span>Stop</span>
-            </button>
-          ) : (
+                <button className="icon-button" onClick={() => screenRef.current?.rotate()} disabled={!mirror.running} title="Rotate" aria-label="Rotate">
+                  <Icon name="rotate" size={16} />
+                </button>
+                <button className="icon-button" onClick={() => screenRef.current?.fullscreen()} disabled={!ready} title="Full screen" aria-label="Full screen">
+                  <Icon name="fullscreen" size={16} />
+                </button>
+              </>
+            )}
+            <span className="tb-divider" aria-hidden="true" />
             <button
-              className={`tb-button${ready ? " prominent" : ""}`}
-              onClick={() => screenRef.current?.start()}
-              disabled={!ready || !mirror.supported}
-              title="Start the mirror"
+              className={`icon-button${inspectorOpen ? " is-on" : ""}`}
+              onClick={() => toggleInspector(!inspectorOpen)}
+              title={inspectorOpen ? "Hide controls" : "Show controls"}
+              aria-label={inspectorOpen ? "Hide controls" : "Show controls"}
+              aria-pressed={inspectorOpen}
+              aria-controls="inspector"
             >
-              <Icon name="play_mirror" size={16} />
-              <span>Mirror</span>
+              <Icon name="inspector" size={16} />
             </button>
-          )}
-          <button
-            className="icon-button"
-            onClick={() => screenRef.current?.toggleAudio()}
-            disabled={mirror.audio === "none"}
-            title={mirror.audio === "none" ? "No device audio" : mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
-            aria-label={mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
-            aria-pressed={mirror.audio === "on"}
-          >
-            <Icon name={mirror.audio === "on" ? "sound" : "mute"} size={16} />
-          </button>
-          <button className="icon-button" onClick={() => screenRef.current?.rotate()} disabled={!mirror.running} title="Rotate" aria-label="Rotate">
-            <Icon name="rotate" size={16} />
-          </button>
-          <button className="icon-button" onClick={() => screenRef.current?.fullscreen()} disabled={!ready} title="Full screen" aria-label="Full screen">
-            <Icon name="fullscreen" size={16} />
-          </button>
-          <button
-            className={`icon-button${inspectorOpen ? " is-on" : ""}`}
-            onClick={() => toggleInspector(!inspectorOpen)}
-            title={inspectorOpen ? "Hide controls" : "Show controls"}
-            aria-label={inspectorOpen ? "Hide controls" : "Show controls"}
-            aria-pressed={inspectorOpen}
-            aria-controls="inspector"
-          >
-            <Icon name="inspector" size={16} />
-          </button>
-          {mode === "gateway" && (
-            <form method="post" action="/logout" className="signout">
-              <span className="operator" title="Signed in">
-                {info?.operator ?? snapshot?.operator}
-              </span>
-              <button className="icon-button" type="submit" title="Sign out" aria-label="Sign out">
-                <Icon name="signout" size={16} />
-              </button>
-            </form>
-          )}
-        </div>
-        {state.connection !== "open" && (
-          <div className="console-banner" role="status">
-            {state.connection === "connecting" ? "Reaching the console…" : "Console offline · retrying"}
+            {mode === "gateway" && (
+              <form method="post" action="/logout" className="signout">
+                <span className="operator" title="Signed in">
+                  {info?.operator ?? snapshot?.operator}
+                </span>
+                <button className="icon-button" type="submit" title="Sign out" aria-label="Sign out">
+                  <Icon name="signout" size={16} />
+                </button>
+              </form>
+            )}
           </div>
-        )}
-      </header>
+          {state.connection !== "open" && (
+            <div className="console-banner" role="status">
+              {state.connection === "connecting" ? "Reaching the console…" : "Console offline · retrying"}
+            </div>
+          )}
+        </header>
+      </div>
 
       <main className="stage">
         <Screen
@@ -378,8 +384,14 @@ export default function App() {
             </button>
           ))}
         </div>
-        <div className="inspector-body" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-          {!ready && tab !== "usage" && tab !== "display" && (
+        {ready && snapshot && tab !== "log" && <DeviceCard snapshot={snapshot} />}
+        <div
+          className={`inspector-body${tab === "log" ? " is-log" : ""}`}
+          role="tabpanel"
+          id={`panel-${tab}`}
+          aria-labelledby={`tab-${tab}`}
+        >
+          {!ready && tab !== "usage" && tab !== "display" && tab !== "log" && (
             <p className="inspector-note">
               <Icon name="info" size={14} />
               <span>Connect a device to use these controls.</span>
@@ -404,10 +416,10 @@ export default function App() {
             <DisplayPanel ready={ready} enabled={Boolean(snapshot?.display_protection)} guard={state.guard} send={send} />
           )}
           {tab === "usage" && <UsagePanel latest={state.usage.latest} history={state.usage.history} status={state.usage.status} />}
+          {tab === "log" && <LogPanel lines={state.log} onClear={() => dispatch({ type: "clear-log" })} onToast={toast} />}
         </div>
       </aside>
 
-      <LogDrawer lines={state.log} onClear={() => dispatch({ type: "clear-log" })} onToast={toast} />
       <Toasts toasts={state.toasts} onDismiss={dismiss} />
 
       {confirm && confirming && (

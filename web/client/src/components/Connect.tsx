@@ -45,7 +45,7 @@ export function ConnectForm({ port, onPort, connected, connecting, blocked, onCo
         </span>
         <input
           id={id}
-          placeholder="17002"
+          placeholder="e.g. 17002"
           value={port}
           onChange={(event) => onPort(event.target.value)}
           spellCheck={false}
@@ -56,7 +56,7 @@ export function ConnectForm({ port, onPort, connected, connecting, blocked, onCo
         />
       </span>
       {connected ? (
-        <button type="button" className="secondary-action" onClick={onDisconnect}>
+        <button type="button" onClick={onDisconnect}>
           <Icon name="unplug" size={16} />
           Disconnect
         </button>

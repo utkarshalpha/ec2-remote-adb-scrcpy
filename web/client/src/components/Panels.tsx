@@ -80,6 +80,8 @@ function RoundKey({
   );
 }
 
+const PAD_KEYS: Record<string, number> = { ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22 };
+
 /**
  * The signature: a clickpad like a TV remote's. Four wedges around a round
  * OK key; each wedge is a whole button, clipped to its quarter of the ring.
@@ -91,7 +93,19 @@ function ClickPad({ press, disabled }: { press(code: number): void; disabled: bo
     </button>
   );
   return (
-    <div className="clickpad" role="group" aria-label="Direction pad">
+    <div
+      className="clickpad"
+      role="group"
+      aria-label="Direction pad. Arrow keys move, Enter is OK."
+      onKeyDown={(event) => {
+        // With focus anywhere on the pad, the keyboard's arrows drive it too.
+        const code = PAD_KEYS[event.key];
+        if (code && !disabled) {
+          event.preventDefault();
+          press(code);
+        }
+      }}
+    >
       {wedge("up", 19, "Up")}
       {wedge("right", 22, "Right")}
       {wedge("down", 20, "Down")}
@@ -106,15 +120,14 @@ function ClickPad({ press, disabled }: { press(code: number): void; disabled: bo
 export function RemotePanel({ ready, send, runOp }: { ready: boolean; send: Send; runOp: RunOp }) {
   const key = (code: number) => send({ cmd: "key", code: String(code) });
   const [custom, setCustom] = useState("");
+  const [codeOpen, setCodeOpen] = useState(false);
   const off = !ready;
   return (
     <div className="remote">
       <div className="remote-body">
         <div className="remote-top">
           <RoundKey icon="power" label="Power" onClick={() => key(26)} disabled={off} tone="power" />
-          <span className="remote-brand" aria-hidden="true">
-            CONVRSE
-          </span>
+          <span className="remote-led" aria-hidden="true" data-on={ready || undefined} />
           <RoundKey icon="settings" label="Device settings" onClick={() => runOp("device_settings")} disabled={off} />
         </div>
 
@@ -139,48 +152,86 @@ export function RemotePanel({ ready, send, runOp }: { ready: boolean; send: Send
               <Icon name="minus" size={16} />
             </button>
           </div>
-          <div className="remote-media">
-            <div className="remote-row tight">
-              <RoundKey icon="previous" label="Previous" onClick={() => key(88)} disabled={off} />
-              <RoundKey icon="play" label="Play / pause" onClick={() => key(85)} disabled={off} />
-              <RoundKey icon="next" label="Next" onClick={() => key(87)} disabled={off} />
-            </div>
-            <div className="remote-row tight">
-              <RoundKey icon="mute" label="Mute" onClick={() => key(164)} disabled={off} />
-              <RoundKey icon="screenshot" label="Screenshot" onClick={() => runOp("screenshot")} disabled={off} />
-              <RoundKey icon="enter" label="Enter" onClick={() => key(66)} disabled={off} />
-            </div>
+          <div className="key-grid">
+            <RoundKey icon="previous" label="Previous" onClick={() => key(88)} disabled={off} />
+            <RoundKey icon="play" label="Play / pause" onClick={() => key(85)} disabled={off} />
+            <RoundKey icon="next" label="Next" onClick={() => key(87)} disabled={off} />
+            <RoundKey icon="mute" label="Mute" onClick={() => key(164)} disabled={off} />
+            <RoundKey icon="wake" label="Wake" onClick={() => key(224)} disabled={off} />
+            <RoundKey icon="sleep" label="Sleep" onClick={() => key(223)} disabled={off} />
+            <RoundKey icon="screenshot" label="Screenshot" onClick={() => runOp("screenshot")} disabled={off} />
+            <RoundKey icon="enter" label="Enter" onClick={() => key(66)} disabled={off} />
+            <button
+              className={`round-key text-key${codeOpen ? " is-on" : ""}`}
+              title="Send a key code"
+              aria-label="Send a key code"
+              aria-expanded={codeOpen}
+              onClick={() => setCodeOpen(!codeOpen)}
+              disabled={off}
+            >
+              #
+            </button>
           </div>
         </div>
+
+        {codeOpen && (
+          <form
+            className="field-row keycode"
+            onSubmit={(event) => {
+              event.preventDefault();
+              send({ cmd: "key", code: custom.trim() });
+            }}
+          >
+            <input
+              aria-label="Android key code"
+              placeholder="Key code, e.g. 66"
+              inputMode="numeric"
+              value={custom}
+              onChange={(event) => setCustom(event.target.value)}
+              autoFocus
+            />
+            <button type="submit" className="primary" disabled={off || !custom.trim()}>
+              Send
+            </button>
+          </form>
+        )}
       </div>
+      <p className="remote-tip">
+        <Icon name="info" size={14} />
+        <span>Click the screen to type into the device: arrows move, Enter selects, Esc is Back.</span>
+      </p>
+    </div>
+  );
+}
 
-      <Group title="Power state">
-        <div className="segmented-actions">
-          <Action icon="wake" label="Wake" onClick={() => key(224)} disabled={off} />
-          <Action icon="sleep" label="Sleep" onClick={() => key(223)} disabled={off} />
-        </div>
-      </Group>
-
-      <Group title="Key code">
-        <form
-          className="field-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            send({ cmd: "key", code: custom.trim() });
-          }}
-        >
-          <input
-            aria-label="Android key code"
-            placeholder="Android key code, e.g. 66"
-            inputMode="numeric"
-            value={custom}
-            onChange={(event) => setCustom(event.target.value)}
-          />
-          <button type="submit" disabled={off || !custom.trim()}>
-            Send
-          </button>
-        </form>
-      </Group>
+// ---------------------------------------------------------------- device --
+export function DeviceCard({ snapshot }: { snapshot: Snapshot }) {
+  const identity = snapshot.identity;
+  const caps = snapshot.capabilities;
+  const label = identity?.label ?? snapshot.devices.find((d) => d.address === snapshot.device)?.label ?? snapshot.device ?? "";
+  const facts = [
+    caps?.width && caps?.height ? `${caps.width}×${caps.height}` : null,
+    caps?.refresh_hz ? `${Math.round(caps.refresh_hz)} Hz` : null,
+    caps?.h264_encoder ?? null,
+  ].filter(Boolean) as string[];
+  return (
+    <div className="device-card">
+      <span className="device-icon" aria-hidden="true">
+        <Icon name="tv" size={20} />
+      </span>
+      <div className="device-text">
+        <strong title={label}>{label}</strong>
+        {identity?.details && <span title={identity.details}>{identity.details}</span>}
+        {facts.length > 0 && (
+          <span className="chips">
+            {facts.map((fact) => (
+              <span key={fact} className="chip">
+                {fact}
+              </span>
+            ))}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
