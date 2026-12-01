@@ -47,9 +47,7 @@ METRICS = (
 METRIC_KEYS = tuple(key for key, _name, _color in METRICS)
 _METRIC_BY_KEY = {key: (name, color) for key, name, color in METRICS}
 
-# Network has no natural ceiling; the graph scales to what it has seen, but
-# never below this, so an idle link does not draw noise as a mountain.
-NETWORK_SCALE_FLOOR = 100_000.0     # 100 Kbps
+NETWORK_SCALE_FLOOR = usage.NETWORK_SCALE_FLOOR
 
 USAGE_STYLESHEET = f"""
 QFrame#UsageList {{
@@ -612,9 +610,8 @@ class UsagePanel(QFrame):
 
     # ---------- drawing ----------
     def _network_scale(self):
-        seen = [value for key in ("network", "network_tx")
-                for value in self._history[key] if value is not None]
-        return usage.nice_ceiling(max(seen, default=0.0), NETWORK_SCALE_FLOOR)
+        return usage.network_scale(
+            [*self._history["network"], *self._history["network_tx"]])
 
     def _navigate(self, key, step):
         index = (METRIC_KEYS.index(key) + step) % len(METRIC_KEYS)
@@ -638,35 +635,7 @@ class UsagePanel(QFrame):
 
     @staticmethod
     def _row_text(key, s):
-        if s is None:
-            return "—"
-        if key == "cpu":
-            if s.cpu_percent is None:
-                return "Measuring…"
-            if s.cpu_freq_mhz is not None:
-                return f"{usage.format_percent(s.cpu_percent)}  {usage.format_clock(s.cpu_freq_mhz)}"
-            return usage.format_percent(s.cpu_percent)
-        if key == "gpu":
-            if s.gpu_percent is None:
-                return "Not reported"
-            return usage.format_percent(s.gpu_percent)
-        if key == "memory":
-            if s.mem_total is None:
-                return "Not reported"
-            return (f"{usage.format_bytes(s.mem_used)} / "
-                    f"{usage.format_bytes(s.mem_total)} "
-                    f"({usage.format_percent(s.mem_percent)})")
-        if key == "storage":
-            if s.storage_total is None:
-                return "Not reported"
-            return (f"{usage.format_percent(s.storage_percent)} full · "
-                    f"{usage.format_bytes(s.storage_free)} free")
-        if key == "network":
-            if s.net_rx_bps is None:
-                return "Measuring…" if s.net_rx_total is not None else "Not reported"
-            return (f"↓ {usage.format_bits(s.net_rx_bps)}  "
-                    f"↑ {usage.format_bits(s.net_tx_bps)}")
-        return "—"
+        return usage.row_text(key, s)
 
     def _set_stats(self, pairs):
         for index, (name_label, value_label) in enumerate(self._stat_cells):
@@ -683,113 +652,32 @@ class UsagePanel(QFrame):
     def _render_detail(self, s, network_scale):
         key = self._selected
         name, color = _METRIC_BY_KEY[key]
+        view = usage.detail_view(
+            key, s, network_scale, self._message or usage.WAITING_MESSAGE)
         self.detail_title.setText(name)
         self.big_value.setStyleSheet(f"color: {color};")
         self.detail_graph.set_color(color)
-        self.capacity_bar.set_value(None, color)
         self.core_strip._color = QColor(color)
-        f = usage
-        waiting = self._message or "Collecting the first readings…"
+        self.capacity_bar.set_value(view.capacity, color)
+        if view.cores:
+            self.core_strip.set_values(view.cores)
+        if view.legend:
+            role_colors = {"metric": color, "track": v1.SURFACE_3, "dashed": color}
+            (first, first_role), (second, second_role) = view.legend
+            self._set_legend(role_colors[first_role], first, role_colors[second_role],
+                             second, dashed=second_role == "dashed")
 
-        show_legend = False
-        show_capacity = False
-        show_cores = False
-        secondary = None
-        maximum = 100.0
-        top_left, top_right = "% utilisation", "100%"
-
-        if key == "cpu":
-            big = f.format_percent(s.cpu_percent if s else None)
-            subtitle = ""
-            if s:
-                parts = []
-                if s.cpu_freq_mhz is not None:
-                    parts.append(f.format_clock(s.cpu_freq_mhz))
-                if s.cpu_cores:
-                    parts.append(f"{s.cpu_cores} cores")
-                subtitle = " · ".join(parts)
-            stats = [
-                ("Speed", f.format_clock(s.cpu_freq_mhz if s else None)),
-                ("Cores", str(s.cpu_cores) if s and s.cpu_cores else "—"),
-                ("Temperature", f.format_temperature(s.cpu_temp_c if s else None)),
-                ("Up time", f.format_uptime(s.uptime_s if s else None)),
-            ]
-            show_cores = bool(s and s.core_percents)
-            if show_cores:
-                self.core_strip.set_values(s.core_percents)
-            message = waiting
-        elif key == "gpu":
-            reported = bool(s and s.gpu_percent is not None)
-            big = f.format_percent(s.gpu_percent if s else None)
-            subtitle = (f.format_clock(s.gpu_freq_mhz) if reported and s.gpu_freq_mhz
-                        else ("" if reported or s is None else "Not reported by this device"))
-            stats = [
-                ("Clock", f.format_clock(s.gpu_freq_mhz if s else None)),
-                ("Temperature", f.format_temperature(s.gpu_temp_c if s else None)),
-            ]
-            message = (waiting if s is None else
-                       "This device does not report GPU load over ADB")
-        elif key == "memory":
-            big = f.format_percent(s.mem_percent if s else None)
-            subtitle = (f"{f.format_bytes(s.mem_used)} of {f.format_bytes(s.mem_total)} in use"
-                        if s and s.mem_total else "")
-            top_left = "Memory in use"
-            # In use and available are on the legend beside the bar.
-            stats = [
-                ("Cached", f.format_bytes(s.mem_cached if s else None)),
-                ("Total", f.format_bytes(s.mem_total if s else None)),
-            ]
-            if s and s.mem_total:
-                show_legend = show_capacity = True
-                self.capacity_bar.set_value(s.mem_used / s.mem_total, color)
-                self._set_legend(color, f"In use {f.format_bytes(s.mem_used)}",
-                                 v1.SURFACE_3, f"Available {f.format_bytes(s.mem_available)}")
-            message = waiting
-        elif key == "storage":
-            big = f.format_percent(s.storage_percent if s else None)
-            subtitle = (f"{f.format_bytes(s.storage_free)} free of {f.format_bytes(s.storage_total)}"
-                        if s and s.storage_total else "")
-            top_left = "Active time"
-            # Used and free are on the legend beside the bar.
-            stats = [
-                ("Read", f.format_byte_rate(s.disk_read_bps if s else None)),
-                ("Write", f.format_byte_rate(s.disk_write_bps if s else None)),
-                ("Active time", f.format_percent(s.disk_active_percent if s else None)),
-                ("Total", f.format_bytes(s.storage_total if s else None)),
-            ]
-            if s and s.storage_percent is not None:
-                show_legend = show_capacity = True
-                self.capacity_bar.set_value(s.storage_percent / 100.0, color)
-                self._set_legend(color, f"Used {f.format_bytes(s.storage_used)}",
-                                 v1.SURFACE_3, f"Free {f.format_bytes(s.storage_free)}")
-            message = waiting
-        else:  # network
-            big = f.format_bits(s.net_rx_bps if s else None)
-            subtitle = f"Receiving on {s.net_interface}" if s and s.net_interface else ""
-            top_left, top_right = "Throughput", f.format_bits(network_scale)
-            secondary = self._history["network_tx"]
-            maximum = network_scale
-            stats = [
-                ("Receive", f.format_bits(s.net_rx_bps if s else None)),
-                ("Send", f.format_bits(s.net_tx_bps if s else None)),
-                ("Received", f.format_bytes(s.net_rx_total if s else None)),
-                ("Sent", f.format_bytes(s.net_tx_total if s else None)),
-            ]
-            if s:
-                show_legend = True
-                self._set_legend(color, "Receive", color, "Send", dashed=True)
-            message = waiting
-
-        self.big_value.setText(big)
-        self.detail_subtitle.setText(subtitle)
-        self.caption_left.setText(top_left)
-        self.caption_right.setText(top_right)
+        self.big_value.setText(view.big)
+        self.detail_subtitle.setText(view.subtitle)
+        self.caption_left.setText(view.top_left)
+        self.caption_right.setText(view.top_right)
         self.detail_graph.set_series(
-            self._history[key], secondary, maximum, message)
-        self.legend_row.setVisible(show_legend)
-        self.capacity_bar.setVisible(show_capacity)
-        self.core_strip.setVisible(show_cores)
-        self._set_stats(stats)
+            self._history[key], self._history["network_tx"] if view.two_series else None,
+            view.maximum, view.message)
+        self.legend_row.setVisible(bool(view.legend))
+        self.capacity_bar.setVisible(view.capacity is not None)
+        self.core_strip.setVisible(bool(view.cores))
+        self._set_stats(view.stats)
 
     def _set_legend(self, first_color, first_text, second_color, second_text, dashed=False):
         self.legend_primary.set_color(first_color)

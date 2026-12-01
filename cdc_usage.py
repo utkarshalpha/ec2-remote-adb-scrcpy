@@ -515,3 +515,169 @@ def nice_ceiling(value: float, floor: float) -> float:
         if step * magnitude >= value:
             return step * magnitude
     return 10 * magnitude
+
+
+# ------------------------------------------------------------ what to show --
+# The wording of the Usage card lives here, not in either UI, so the desktop
+# panel and the web page always say the same thing about the same reading.
+
+METRIC_KEYS = ("cpu", "gpu", "memory", "storage", "network")
+
+# Network has no natural ceiling; the graph scales to what it has seen, but
+# never below this, so an idle link does not draw noise as a mountain.
+NETWORK_SCALE_FLOOR = 100_000.0     # 100 Kbps
+WAITING_MESSAGE = "Collecting the first readings…"
+NO_DEVICE_MESSAGE = "Connect a device to see live usage"
+
+
+def history_value(key: str, s: UsageSample):
+    """The value one sample adds to a metric's graph."""
+    return {
+        "cpu": s.cpu_percent,
+        "gpu": s.gpu_percent,
+        "memory": s.mem_percent,
+        "storage": s.disk_active_percent,
+        "network": s.net_rx_bps,
+        "network_tx": s.net_tx_bps,
+    }[key]
+
+
+def network_scale(values) -> float:
+    seen = [value for value in values if value is not None]
+    return nice_ceiling(max(seen, default=0.0), NETWORK_SCALE_FLOOR)
+
+
+def row_text(key: str, s: UsageSample | None) -> str:
+    """The second line of a metric's row in the list."""
+    if s is None:
+        return "—"
+    if key == "cpu":
+        if s.cpu_percent is None:
+            return "Measuring…"
+        if s.cpu_freq_mhz is not None:
+            return f"{format_percent(s.cpu_percent)}  {format_clock(s.cpu_freq_mhz)}"
+        return format_percent(s.cpu_percent)
+    if key == "gpu":
+        if s.gpu_percent is None:
+            return "Not reported"
+        return format_percent(s.gpu_percent)
+    if key == "memory":
+        if s.mem_total is None:
+            return "Not reported"
+        return (f"{format_bytes(s.mem_used)} / {format_bytes(s.mem_total)} "
+                f"({format_percent(s.mem_percent)})")
+    if key == "storage":
+        if s.storage_total is None:
+            return "Not reported"
+        return f"{format_percent(s.storage_percent)} full · {format_bytes(s.storage_free)} free"
+    if key == "network":
+        if s.net_rx_bps is None:
+            return "Measuring…" if s.net_rx_total is not None else "Not reported"
+        return f"↓ {format_bits(s.net_rx_bps)}  ↑ {format_bits(s.net_tx_bps)}"
+    return "—"
+
+
+@dataclass
+class DetailView:
+    """The large section of the card for the selected metric.
+
+    ``legend`` entries are ``(text, role)`` where role is ``"metric"`` (the
+    metric's colour), ``"track"`` (the empty part of the bar) or ``"dashed"``
+    (the metric's second series).
+    """
+
+    big: str
+    subtitle: str
+    top_left: str
+    top_right: str
+    stats: list
+    message: str
+    capacity: float | None = None
+    legend: list = field(default_factory=list)
+    cores: list | None = None
+    two_series: bool = False
+    maximum: float = 100.0
+
+
+def detail_view(key: str, s: UsageSample | None, scale: float,
+                waiting: str = WAITING_MESSAGE) -> DetailView:
+    if key == "cpu":
+        parts = []
+        if s and s.cpu_freq_mhz is not None:
+            parts.append(format_clock(s.cpu_freq_mhz))
+        if s and s.cpu_cores:
+            parts.append(f"{s.cpu_cores} cores")
+        return DetailView(
+            big=format_percent(s.cpu_percent if s else None),
+            subtitle=" · ".join(parts),
+            top_left="% utilisation", top_right="100%",
+            stats=[
+                ("Speed", format_clock(s.cpu_freq_mhz if s else None)),
+                ("Cores", str(s.cpu_cores) if s and s.cpu_cores else "—"),
+                ("Temperature", format_temperature(s.cpu_temp_c if s else None)),
+                ("Up time", format_uptime(s.uptime_s if s else None)),
+            ],
+            message=waiting,
+            cores=list(s.core_percents) if s and s.core_percents else None)
+    if key == "gpu":
+        reported = bool(s and s.gpu_percent is not None)
+        subtitle = (format_clock(s.gpu_freq_mhz) if reported and s.gpu_freq_mhz
+                    else ("" if reported or s is None else "Not reported by this device"))
+        return DetailView(
+            big=format_percent(s.gpu_percent if s else None),
+            subtitle=subtitle, top_left="% utilisation", top_right="100%",
+            stats=[
+                ("Clock", format_clock(s.gpu_freq_mhz if s else None)),
+                ("Temperature", format_temperature(s.gpu_temp_c if s else None)),
+            ],
+            message=waiting if s is None else "This device does not report GPU load over ADB")
+    if key == "memory":
+        view = DetailView(
+            big=format_percent(s.mem_percent if s else None),
+            subtitle=(f"{format_bytes(s.mem_used)} of {format_bytes(s.mem_total)} in use"
+                      if s and s.mem_total else ""),
+            top_left="Memory in use", top_right="100%",
+            # In use and available are on the legend beside the bar.
+            stats=[
+                ("Cached", format_bytes(s.mem_cached if s else None)),
+                ("Total", format_bytes(s.mem_total if s else None)),
+            ],
+            message=waiting)
+        if s and s.mem_total:
+            view.capacity = s.mem_used / s.mem_total
+            view.legend = [(f"In use {format_bytes(s.mem_used)}", "metric"),
+                           (f"Available {format_bytes(s.mem_available)}", "track")]
+        return view
+    if key == "storage":
+        view = DetailView(
+            big=format_percent(s.storage_percent if s else None),
+            subtitle=(f"{format_bytes(s.storage_free)} free of {format_bytes(s.storage_total)}"
+                      if s and s.storage_total else ""),
+            top_left="Active time", top_right="100%",
+            # Used and free are on the legend beside the bar.
+            stats=[
+                ("Read", format_byte_rate(s.disk_read_bps if s else None)),
+                ("Write", format_byte_rate(s.disk_write_bps if s else None)),
+                ("Active time", format_percent(s.disk_active_percent if s else None)),
+                ("Total", format_bytes(s.storage_total if s else None)),
+            ],
+            message=waiting)
+        if s and s.storage_percent is not None:
+            view.capacity = s.storage_percent / 100.0
+            view.legend = [(f"Used {format_bytes(s.storage_used)}", "metric"),
+                           (f"Free {format_bytes(s.storage_free)}", "track")]
+        return view
+    # network
+    return DetailView(
+        big=format_bits(s.net_rx_bps if s else None),
+        subtitle=f"Receiving on {s.net_interface}" if s and s.net_interface else "",
+        top_left="Throughput", top_right=format_bits(scale),
+        stats=[
+            ("Receive", format_bits(s.net_rx_bps if s else None)),
+            ("Send", format_bits(s.net_tx_bps if s else None)),
+            ("Received", format_bytes(s.net_rx_total if s else None)),
+            ("Sent", format_bytes(s.net_tx_total if s else None)),
+        ],
+        message=waiting,
+        legend=[("Receive", "metric"), ("Send", "dashed")] if s else [],
+        two_series=True, maximum=scale)
