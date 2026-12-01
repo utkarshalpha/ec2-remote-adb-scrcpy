@@ -3,47 +3,101 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Sign in · Device Control</title>
 <link rel="icon" href="/static/convrse-logo.png">
 <style>
+  /* Same tokens as the console (web/client/src/styles.css): a calm wallpaper
+     in the content layer, one glass sheet in the functional layer. */
   :root {
-    --bg: #070C16; --surface: #121D30; --border: #243653; --text: #F3F7FC;
-    --muted: #95A7C2; --blue: #64A2FF; --red: #FF7081;
-    color-scheme: dark;
+    color-scheme: light dark;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI Variable",
+      "Segoe UI", system-ui, sans-serif;
+    --label: #1D1D1F; --label-2: #555B66; --label-3: #6E7480;
+    --accent: #0059CC; --accent-hover: #004BB0; --on-accent: #FFFFFF; --danger: #B8261A;
+    --wall: #D5DEEC; --blob-1: #5F8FF0; --blob-2: #A487EE; --blob-3: #5FC9B8; --blob-opacity: 0.78;
+    --glass: rgba(255, 255, 255, 0.70); --glass-solid: #F2F4F8; --glass-edge: rgba(255, 255, 255, 0.75);
+    --glass-line: rgba(15, 23, 42, 0.10); --field: rgba(255, 255, 255, 0.86); --stroke: rgba(15, 23, 42, 0.12);
+    --shadow: 0 1px 1px rgba(15, 23, 42, 0.06), 0 18px 50px rgba(15, 23, 42, 0.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --label: #F5F5F7; --label-2: #A8AEB9; --label-3: #8F96A3;
+      --accent: #5AA2FF; --accent-hover: #7AB4FF; --on-accent: #051B3D; --danger: #FF6B61;
+      --wall: #090D15; --blob-1: #1D4FA6; --blob-2: #43298A; --blob-3: #0D5A57;
+      --glass: rgba(28, 30, 38, 0.62); --glass-solid: #1B1D23; --glass-edge: rgba(255, 255, 255, 0.10);
+      --glass-line: rgba(0, 0, 0, 0.5); --field: rgba(0, 0, 0, 0.28); --stroke: rgba(255, 255, 255, 0.12);
+      --shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 18px 50px rgba(0, 0, 0, 0.5);
+    }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
-    display: grid; place-items: center; padding: 16px;
-    background: var(--bg); color: var(--text);
-    font: 14px/1.4 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    display: grid; place-items: center; padding: 16px; overflow: hidden;
+    background: var(--wall); color: var(--label);
+    font: 13px/16px var(--font); -webkit-font-smoothing: antialiased;
   }
+  .wallpaper { position: fixed; inset: 0; overflow: hidden; z-index: -1; }
+  .wallpaper span {
+    position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%;
+    filter: blur(70px); opacity: var(--blob-opacity);
+  }
+  .wallpaper span:nth-child(1) { background: var(--blob-1); top: -24vmax; left: -12vmax; animation: a 48s ease-in-out infinite alternate; }
+  .wallpaper span:nth-child(2) { background: var(--blob-2); bottom: -28vmax; right: -16vmax; animation: b 56s ease-in-out infinite alternate; }
+  .wallpaper span:nth-child(3) { background: var(--blob-3); top: 30vh; left: 30vw; width: 40vmax; height: 30vmax; animation: a 64s ease-in-out infinite alternate-reverse; }
+  @keyframes a { to { transform: translate(8vmax, 6vmax) scale(1.08); } }
+  @keyframes b { to { transform: translate(-7vmax, -5vmax) scale(1.06); } }
+
   form {
-    width: min(360px, 100%); display: grid; gap: 14px; padding: 24px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    width: min(380px, 100%); display: grid; gap: 14px; padding: 28px 28px 24px; border-radius: 26px;
+    background: var(--glass); border: 1px solid var(--glass-line);
+    -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);
+    box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--glass-edge), var(--shadow);
   }
-  header { display: flex; align-items: center; gap: 10px; }
-  header img { width: 28px; height: 28px; }
-  h1 { margin: 0; font-size: 17px; font-weight: 600; }
-  label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+  header { display: grid; justify-items: center; gap: 10px; text-align: center; margin-bottom: 6px; }
+  header img { width: 52px; height: 52px; border-radius: 14px; }
+  h1 { margin: 0; font: 700 22px/26px var(--font); letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--label-2); font-size: 13px; }
+  label { display: grid; gap: 6px; color: var(--label-2); font-size: 12px; font-weight: 500; }
   input {
-    min-height: 38px; padding: 0 10px; font: inherit; color: var(--text);
-    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    min-height: 36px; padding: 0 12px; font: 15px/1 var(--font); color: var(--label);
+    background: var(--field); border: 1px solid var(--stroke); border-radius: 10px;
   }
-  input:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  input::placeholder { color: var(--label-3); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button {
-    min-height: 40px; font: inherit; font-weight: 600; color: #061021; cursor: pointer;
-    background: var(--blue); border: 0; border-radius: 6px;
+    min-height: 40px; margin-top: 4px; font: 600 15px/1 var(--font); color: var(--on-accent); cursor: pointer;
+    background: var(--accent); border: 0; border-radius: 12px; transition: background-color 0.12s ease, transform 0.08s ease;
   }
-  .error { margin: 0; color: var(--red); font-size: 13px; }
+  button:hover { background: var(--accent-hover); }
+  button:active { transform: scale(0.98); }
+  .error {
+    margin: 0; padding: 10px 12px; border-radius: 10px; color: var(--label); font-size: 13px;
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    box-shadow: inset 3px 0 0 var(--danger);
+  }
   .error[hidden] { display: none; }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    form { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @media (prefers-contrast: more) {
+    :root { --label-2: var(--label); --stroke: currentColor; --glass-line: currentColor; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wallpaper span { animation: none; }
+    button { transition: none; }
+    button:active { transform: none; }
+  }
 </style>
 </head>
 <body>
+<div class="wallpaper" aria-hidden="true"><span></span><span></span><span></span></div>
 <form method="post" action="/login">
   <header>
-    <img src="/static/convrse-logo.png" alt="">
+    <img src="/static/convrse-logo.png" alt="Convrse">
     <h1>Device Control</h1>
+    <p>Sign in to reach the boxes on cdm.convrse.ai.</p>
   </header>
   <p class="error" id="failed" role="alert" hidden>That password was not accepted.</p>
   <label>Your name

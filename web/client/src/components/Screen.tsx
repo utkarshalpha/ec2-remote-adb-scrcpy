@@ -1,25 +1,49 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, type CSSProperties, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { toDevice, wheelToScroll } from "../lib/coords";
 import { mapKey } from "../lib/keys";
 import { MirrorClient, webCodecsSupported } from "../lib/mirror";
 import { KEY_DOWN, KEY_UP, MOTION_DOWN, MOTION_MOVE, MOTION_UP } from "../lib/protocol";
-import { Icon } from "./Icon";
+import { Icon, Spinner } from "./Icon";
+
+export type AudioState = "none" | "muted" | "on";
+
+export interface MirrorStatus {
+  supported: boolean;
+  running: boolean;
+  starting: boolean;
+  audio: AudioState;
+}
+
+/** What the toolbar drives: the mirror lives here, its buttons live up there. */
+export interface ScreenHandle {
+  start(): void;
+  stop(): void;
+  rotate(): void;
+  toggleAudio(): void;
+  fullscreen(): void;
+}
 
 interface Props {
   deviceReady: boolean;
+  deviceName: string;
   mirrorState: string;
   mirrorDetail: string;
   restartToken: number;
   onToast(level: string, text: string): void;
+  onStatus(status: MirrorStatus): void;
 }
 
-export function Screen({ deviceReady, mirrorState, mirrorDetail, restartToken, onToast }: Props) {
+export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
+  { deviceReady, deviceName, mirrorState, mirrorDetail, restartToken, onToast, onStatus },
+  ref,
+) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bezelRef = useRef<HTMLDivElement>(null);
   const clientRef = useRef<MirrorClient | null>(null);
   const pressed = useRef<"touch" | "back" | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [localState, setLocalState] = useState<string>("stopped");
-  const [audio, setAudio] = useState<"none" | "muted" | "on">("none");
+  const [audio, setAudio] = useState<AudioState>("none");
   const supported = webCodecsSupported();
 
   const toastRef = useRef(onToast);
@@ -60,11 +84,39 @@ export function Screen({ deviceReady, mirrorState, mirrorDetail, restartToken, o
     if (!deviceReady) clientRef.current?.stop();
   }, [deviceReady]);
 
-  const start = () => {
+  const running = localState === "running" || localState === "starting";
+  const starting = localState === "starting" || (running && size.width === 0);
+
+  useEffect(() => {
+    onStatus({ supported, running, starting, audio });
+  }, [supported, running, starting, audio, onStatus]);
+
+  const start = useCallback(() => {
     clientRef.current?.start();
     canvasRef.current?.focus();
-  };
-  const stop = () => clientRef.current?.stop();
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      start,
+      stop: () => clientRef.current?.stop(),
+      rotate: () => clientRef.current?.send({ t: "rotate" }),
+      toggleAudio: () => {
+        const client = clientRef.current;
+        if (!client || audio === "none") return;
+        const mute = audio === "on";
+        void client.audio.setMuted(mute).then(() => setAudio(mute ? "muted" : "on"));
+      },
+      fullscreen: () => {
+        const bezel = bezelRef.current;
+        if (!bezel) return;
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else void bezel.requestFullscreen?.();
+      },
+    }),
+    [start, audio],
+  );
 
   const point = useCallback((event: { clientX: number; clientY: number }, clamp = false) => {
     const canvas = canvasRef.current;
@@ -149,71 +201,29 @@ export function Screen({ deviceReady, mirrorState, mirrorDetail, restartToken, o
     }
   };
 
-  const toggleAudio = async () => {
-    const client = clientRef.current;
-    if (!client || audio === "none") return;
-    const mute = audio === "on";
-    await client.audio.setMuted(mute);
-    setAudio(mute ? "muted" : "on");
-  };
-
-  const fullscreen = () => {
-    const stage = canvasRef.current?.parentElement;
-    if (!stage) return;
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void stage.requestFullscreen();
-  };
-
-  const running = localState === "running" || localState === "starting";
   const showCanvas = running && size.width > 0;
-  let overlay: string | null = null;
+  const failed = localState === "failed" || mirrorState === "failed";
+  let message: string | null = null;
   if (!supported) {
-    overlay = "This browser cannot decode the device's video. Use a current Chrome, Edge or Safari (WebCodecs).";
-  } else if (!deviceReady) {
-    overlay = "Connect a device to see its screen.";
-  } else if (localState === "starting" || mirrorState === "starting") {
-    overlay = "Starting the mirror…";
-  } else if (localState === "failed" || mirrorState === "failed") {
-    overlay = mirrorDetail ? `The mirror stopped: ${mirrorDetail}` : "The mirror stopped.";
+    message = "This browser cannot decode the device's video. Use a current Chrome, Edge or Safari (WebCodecs).";
+  } else if (starting || mirrorState === "starting") {
+    message = "Starting the mirror…";
+  } else if (failed && !running) {
+    message = mirrorDetail ? `The mirror stopped: ${mirrorDetail}` : "The mirror stopped.";
   } else if (!running) {
-    overlay = "The device is ready. Start the mirror to see its screen.";
+    message = "The device is ready.";
   }
 
+  // The bezel takes the picture's shape, so the screen fills it edge to edge.
+  const aspect = size.width > 0 && size.height > 0 ? size.width / size.height : 16 / 9;
+
   return (
-    <section className="stage-wrap" aria-label="Device screen">
-      <div className="stage-bar">
-        {!running ? (
-          <button className="primary" onClick={start} disabled={!deviceReady || !supported}>
-            Start mirror
-          </button>
-        ) : (
-          <button onClick={stop}>Stop mirror</button>
-        )}
-        <button onClick={start} disabled={!deviceReady || !supported || !running} title="Reconnect the mirror">
-          <Icon name="refresh" /> Reconnect
-        </button>
-        <span className="spacer" />
-        <button
-          className="icon"
-          onClick={toggleAudio}
-          disabled={audio === "none"}
-          title={audio === "none" ? "No device audio" : audio === "on" ? "Mute device audio" : "Play device audio"}
-          aria-pressed={audio === "on"}
-        >
-          <Icon name={audio === "on" ? "sound" : "mute"} />
-        </button>
-        <button className="icon" onClick={() => clientRef.current?.send({ t: "rotate" })} disabled={!running} title="Rotate">
-          <Icon name="rotate" />
-        </button>
-        <button className="icon" onClick={fullscreen} title="Full screen">
-          <Icon name="fullscreen" />
-        </button>
-      </div>
-      <div className="stage">
+    <section className={`screen-area${deviceReady ? "" : " is-hidden"}`} aria-label="Device screen" aria-hidden={!deviceReady}>
+      <div className="bezel" ref={bezelRef} style={{ "--ar": aspect } as CSSProperties}>
         <canvas
           ref={canvasRef}
-          className={showCanvas ? "screen" : "screen hidden"}
-          tabIndex={0}
+          className={showCanvas ? "screen" : "screen is-blank"}
+          tabIndex={deviceReady ? 0 : -1}
           aria-label="Device screen. Click to tap, right-click for Back, type to send keys."
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -225,9 +235,27 @@ export function Screen({ deviceReady, mirrorState, mirrorDetail, restartToken, o
           onPaste={onPaste}
           onContextMenu={(event) => event.preventDefault()}
         />
-        {overlay && <div className="stage-message">{overlay}</div>}
+        {message && deviceReady && (
+          <div className="screen-message">
+            <span className="screen-device">
+              <Icon name="tv" size={16} /> {deviceName}
+            </span>
+            <p>{message}</p>
+            {supported && !starting && (
+              <button className="capsule" onClick={start}>
+                <Icon name={failed ? "refresh" : "play_mirror"} size={16} />
+                {failed ? "Try again" : "Start mirror"}
+              </button>
+            )}
+            {starting && <Spinner size={22} />}
+          </div>
+        )}
       </div>
-      <p className="hint">Click to tap · drag to swipe · right-click for Back · wheel to scroll · type while the screen has focus · Ctrl+V pastes.</p>
+      {deviceReady && (
+        <p className="screen-hint">
+          Click to tap · drag to swipe · right-click for Back · wheel to scroll · type while the screen has focus · Ctrl+V pastes
+        </p>
+      )}
     </section>
   );
-}
+});

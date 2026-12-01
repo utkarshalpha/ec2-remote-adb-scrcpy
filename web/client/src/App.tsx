@@ -1,33 +1,64 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { EventsClient } from "./lib/events";
 import { CONFIRM_OPERATIONS, type Command, type OperationName, type ServerInfo } from "./lib/protocol";
-import { initialState, reducer } from "./lib/store";
-import { Console, ConfirmDialog, Downloads, KeyDialog, Toasts } from "./components/Extras";
-import { ConnectionCard, GuardCard, Pill, RecoveryCard, RemoteCard, StreamCard, ToolsCard } from "./components/Panels";
-import { Screen } from "./components/Screen";
-import { UsageCard } from "./components/Usage";
+import { initialState, isConnecting, parsePort, reducer } from "./lib/store";
+import { ConnectForm, EmptyState, useElapsed } from "./components/Connect";
+import { ConfirmSheet, KeySheet, LogDrawer, Popover, Toasts } from "./components/Extras";
+import { Icon } from "./components/Icon";
+import { AppsPanel, CustomStream, DisplayPanel, RemotePanel, StatusPill, ToolsPanel } from "./components/Panels";
+import { Screen, type MirrorStatus, type ScreenHandle } from "./components/Screen";
+import { UsagePanel } from "./components/Usage";
+
+type Tab = "remote" | "apps" | "tools" | "display" | "usage";
+const TABS: Array<{ id: Tab; label: string; icon: string }> = [
+  { id: "remote", label: "Remote", icon: "remote" },
+  { id: "apps", label: "Apps", icon: "apps" },
+  { id: "tools", label: "Tools", icon: "tools" },
+  { id: "display", label: "Display", icon: "shield" },
+  { id: "usage", label: "Usage", icon: "chart" },
+];
+
+function remembered<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  try {
+    const value = localStorage.getItem(key) as T | null;
+    return value && allowed.includes(value) ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Remembering the layout is a convenience only.
+  }
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [confirming, setConfirming] = useState<OperationName | null>(null);
   const [addingKey, setAddingKey] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
   const [upload, setUpload] = useState<{ name: string; percent: number } | null>(null);
-  const [usageOpen, setUsageOpen] = useState(() => {
-    try {
-      return localStorage.getItem("cdc.usageOpen") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [port, setPort] = useState("");
+  const [tab, setTab] = useState<Tab>(() => remembered("cdc.inspectorTab", "remote", TABS.map((t) => t.id)));
+  const [inspectorOpen, setInspectorOpen] = useState(() => remembered("cdc.inspectorOpen", "1", ["0", "1"]) === "1");
+  const [mirror, setMirror] = useState<MirrorStatus>({ supported: true, running: false, starting: false, audio: "none" });
+  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const eventsRef = useRef<EventsClient | null>(null);
+  const screenRef = useRef<ScreenHandle>(null);
 
   const toast = useCallback((level: string, text: string) => dispatch({ type: "toast", level, text }), []);
   const dismiss = useCallback((id: number) => dispatch({ type: "dismiss-toast", id }), []);
+  const closeCustom = useCallback(() => setCustomOpen(false), []);
 
   const send = useCallback(
     (command: Command) => {
-      if (!eventsRef.current?.send(command)) toast("warning", "Not connected to the console yet. Retrying…");
+      if (eventsRef.current?.send(command)) return true;
+      toast("warning", "Not connected to the console yet. Retrying…");
+      return false;
     },
     [toast],
   );
@@ -49,26 +80,53 @@ export default function App() {
       })
       .then((body) => body && setInfo(body as ServerInfo))
       .catch(() => undefined);
-    return () => client.stop();
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      client.stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
 
-  // Usage is sampled only while its card is open and the tab is visible.
-  const connectionOpen = state.connection === "open";
+  // The port field starts from the port the session already has.
+  const remotePort = state.snapshot?.remote_port;
   useEffect(() => {
-    if (!connectionOpen) return;
-    const update = () => eventsRef.current?.send({ cmd: "usage", on: usageOpen && !document.hidden });
-    update();
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, [usageOpen, connectionOpen]);
+    if (remotePort) setPort((current) => current || String(remotePort));
+  }, [remotePort]);
 
-  const toggleUsage = (open: boolean) => {
-    setUsageOpen(open);
-    try {
-      localStorage.setItem("cdc.usageOpen", open ? "1" : "0");
-    } catch {
-      // Remembering the panel is a convenience only.
+  // Usage is sampled only while its tab is showing and the page is visible.
+  const connectionOpen = state.connection === "open";
+  const usageWanted = inspectorOpen && tab === "usage" && !hidden;
+  useEffect(() => {
+    if (connectionOpen) eventsRef.current?.send({ cmd: "usage", on: usageWanted });
+  }, [usageWanted, connectionOpen]);
+
+  const chooseTab = (next: Tab) => {
+    setTab(next);
+    remember("cdc.inspectorTab", next);
+    if (!inspectorOpen) toggleInspector(true);
+  };
+  const toggleInspector = (open: boolean) => {
+    setInspectorOpen(open);
+    remember("cdc.inspectorOpen", open ? "1" : "0");
+  };
+
+  const connect = () => {
+    const text = port.trim();
+    if (parsePort(text) === null) {
+      // Same reply the server gives, without the round trip.
+      dispatch({ type: "connect-request", port: text, at: Date.now() });
+      dispatch({
+        type: "server",
+        event: { type: "toast", level: "warning", text: "Enter the ADB port the CDM website shows, for example 17002." },
+      });
+      return;
     }
+    if (send({ cmd: "connect", port: text })) dispatch({ type: "connect-request", port: text, at: Date.now() });
+  };
+  const disconnect = () => {
+    screenRef.current?.stop();
+    if (send({ cmd: "disconnect" })) dispatch({ type: "disconnect-request" });
   };
 
   const runOp = (name: OperationName) => {
@@ -108,75 +166,252 @@ export default function App() {
 
   const snapshot = state.snapshot;
   const ready = Boolean(snapshot?.device);
+  const connected = Boolean(snapshot?.connected);
+  const connecting = isConnecting(state) || (connected && !ready);
   const mode = info?.mode ?? snapshot?.mode;
+  const needsKey = snapshot?.mode === "local" && snapshot.has_key === false;
   const captureRunning = Boolean(snapshot?.capture_running);
   const capture = state.buttons.capture
     ? { text: state.buttons.capture.text || "Start 30-minute session", running: captureRunning }
     : { text: captureRunning ? "Stop session" : "Start 30-minute session", running: captureRunning };
   const confirm = confirming ? CONFIRM_OPERATIONS[confirming] : undefined;
+  const elapsed = useElapsed(state.connect.startedAt, connecting);
+  const progressLine = connecting ? (state.log[state.log.length - 1] ?? "") : "";
+  const deviceName = snapshot?.identity?.label ?? snapshot?.devices.find((d) => d.address === snapshot.device)?.label ?? "Device";
+  const title = ready ? deviceName : connecting ? "Connecting…" : "No device";
+  const route = snapshot?.route && snapshot.route !== "Not connected" ? snapshot.route : "";
+
+  const form = {
+    port,
+    onPort: setPort,
+    connected: connected && !connecting,
+    connecting,
+    blocked: needsKey || !connectionOpen,
+    onConnect: connect,
+    onDisconnect: disconnect,
+  };
 
   return (
-    <div className="app">
-      <header className="appbar">
-        <img src="/static/convrse-logo.png" alt="" className="logo" />
-        <h1>Device Control</h1>
-        <span className="status-text">{state.vars.status ?? "Ready"}</span>
-        <span className="spacer" />
+    <div className={`app${inspectorOpen ? " has-inspector" : ""}`}>
+      <div className="wallpaper" aria-hidden="true">
+        <span className="blob b1" />
+        <span className="blob b2" />
+        <span className="blob b3" />
+      </div>
+
+      <header className="toolbar glass" role="toolbar" aria-label="Device Control">
+        <div className="tb-group tb-title">
+          <img src="/static/convrse-logo.png" alt="Convrse" className="logo" />
+          <div className="title-text">
+            <h1 title={snapshot?.identity?.details ?? undefined}>{title}</h1>
+            <span className="subtitle" title={route || undefined}>
+              {route || (snapshot?.identity?.details ?? "Device Control")}
+            </span>
+          </div>
+        </div>
+
+        <div className="tb-group tb-connect">
+          <StatusPill text={state.tunnel.text} tone={state.tunnel.tone} busy={connecting} />
+          {/* Before a device answers, the empty state carries the one Connect button. */}
+          {ready && <ConnectForm {...form} />}
+          {connected && (
+            <button className="icon-button" title="Refresh devices" aria-label="Refresh devices" onClick={() => send({ cmd: "refresh" })}>
+              <Icon name="refresh" size={16} />
+            </button>
+          )}
+        </div>
+
+        <div className="tb-group tb-view">
+          {ready && snapshot && snapshot.devices.length > 1 && (
+            <select
+              className="tb-select"
+              aria-label="Device"
+              title="Device"
+              value={snapshot.device ?? ""}
+              onChange={(event) => send({ cmd: "select_device", address: event.target.value || null })}
+            >
+              {snapshot.devices.map((device) => (
+                <option key={device.address} value={device.address}>
+                  {device.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {ready && snapshot && (
+            <span className="anchor">
+              <select
+                className="tb-select preset"
+                aria-label="Stream quality"
+                title="Stream quality"
+                value={snapshot.preset}
+                onChange={(event) => {
+                  send({ cmd: "preset", name: event.target.value });
+                  if (event.target.value === "Custom") setCustomOpen(true);
+                }}
+              >
+                {snapshot.presets.map((preset) => (
+                  <option key={preset.name} value={preset.name}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+              {snapshot.preset === "Custom" && (
+                <button
+                  className="icon-button"
+                  title="Custom stream settings…"
+                  aria-label="Custom stream settings"
+                  aria-expanded={customOpen}
+                  onClick={() => setCustomOpen(!customOpen)}
+                >
+                  <Icon name="slider" size={16} />
+                </button>
+              )}
+              <Popover open={customOpen && snapshot.preset === "Custom"} onClose={closeCustom}>
+                <CustomStream snapshot={snapshot} send={send} onDone={closeCustom} />
+              </Popover>
+            </span>
+          )}
+
+          <span className="tb-divider" aria-hidden="true" />
+
+          {mirror.running ? (
+            <button className="tb-button" onClick={() => screenRef.current?.stop()} title="Stop the mirror">
+              <Icon name="stop" size={16} />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              className={`tb-button${ready ? " prominent" : ""}`}
+              onClick={() => screenRef.current?.start()}
+              disabled={!ready || !mirror.supported}
+              title="Start the mirror"
+            >
+              <Icon name="play_mirror" size={16} />
+              <span>Mirror</span>
+            </button>
+          )}
+          <button
+            className="icon-button"
+            onClick={() => screenRef.current?.toggleAudio()}
+            disabled={mirror.audio === "none"}
+            title={mirror.audio === "none" ? "No device audio" : mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
+            aria-label={mirror.audio === "on" ? "Mute device audio" : "Play device audio"}
+            aria-pressed={mirror.audio === "on"}
+          >
+            <Icon name={mirror.audio === "on" ? "sound" : "mute"} size={16} />
+          </button>
+          <button className="icon-button" onClick={() => screenRef.current?.rotate()} disabled={!mirror.running} title="Rotate" aria-label="Rotate">
+            <Icon name="rotate" size={16} />
+          </button>
+          <button className="icon-button" onClick={() => screenRef.current?.fullscreen()} disabled={!ready} title="Full screen" aria-label="Full screen">
+            <Icon name="fullscreen" size={16} />
+          </button>
+          <button
+            className={`icon-button${inspectorOpen ? " is-on" : ""}`}
+            onClick={() => toggleInspector(!inspectorOpen)}
+            title={inspectorOpen ? "Hide controls" : "Show controls"}
+            aria-label={inspectorOpen ? "Hide controls" : "Show controls"}
+            aria-pressed={inspectorOpen}
+            aria-controls="inspector"
+          >
+            <Icon name="inspector" size={16} />
+          </button>
+          {mode === "gateway" && (
+            <form method="post" action="/logout" className="signout">
+              <span className="operator" title="Signed in">
+                {info?.operator ?? snapshot?.operator}
+              </span>
+              <button className="icon-button" type="submit" title="Sign out" aria-label="Sign out">
+                <Icon name="signout" size={16} />
+              </button>
+            </form>
+          )}
+        </div>
         {state.connection !== "open" && (
-          <Pill text={state.connection === "connecting" ? "Connecting to console…" : "Console offline, retrying…"} tone="pending" />
-        )}
-        {snapshot?.identity && <Pill text={snapshot.identity.label} tone="online" />}
-        {mode === "gateway" && (
-          <form method="post" action="/logout">
-            <span className="operator">{info?.operator ?? snapshot?.operator}</span>
-            <button className="small" type="submit">Sign out</button>
-          </form>
+          <div className="console-banner" role="status">
+            {state.connection === "connecting" ? "Reaching the console…" : "Console offline · retrying"}
+          </div>
         )}
       </header>
 
-      <main className="workspace">
-        <div className="left">
-          <Screen
-            deviceReady={ready}
-            mirrorState={state.mirror.state}
-            mirrorDetail={state.mirror.detail}
-            restartToken={state.mirrorRestart}
-            onToast={toast}
+      <main className="stage">
+        <Screen
+          ref={screenRef}
+          deviceReady={ready}
+          deviceName={deviceName}
+          mirrorState={state.mirror.state}
+          mirrorDetail={state.mirror.detail}
+          restartToken={state.mirrorRestart}
+          onToast={toast}
+          onStatus={setMirror}
+        />
+        {!ready && (
+          <EmptyState
+            form={form}
+            attempt={state.connect}
+            elapsed={elapsed}
+            progressLine={progressLine}
+            needsKey={needsKey}
+            onAddKey={() => setAddingKey(true)}
+            consoleOnline={connectionOpen}
+            tunnelUp={connected}
           />
-          <Console lines={state.log} onClear={() => dispatch({ type: "clear-log" })} onToast={toast} />
-        </div>
-        <aside className="right" aria-label="Controls">
-          <ConnectionCard snapshot={snapshot} tunnel={state.tunnel} send={send} onAddKey={() => setAddingKey(true)} />
-          <RemoteCard ready={ready} send={send} runOp={runOp} />
-          <RecoveryCard ready={ready} currentApp={state.vars.current_app ?? ""} runOp={runOp} />
-          <ToolsCard
-            ready={ready}
-            runOp={runOp}
-            onInstall={install}
-            upload={upload}
-            capture={capture}
-            sessionStatus={state.vars.session_status ?? ""}
-            sessionDetail={state.vars.session_detail ?? ""}
-            showLaunchClaude={mode === "local"}
-          />
-          <GuardCard ready={ready} enabled={Boolean(snapshot?.display_protection)} guard={state.guard} send={send} />
-          <StreamCard snapshot={snapshot} send={send} />
-          <UsageCard
-            open={usageOpen}
-            onToggle={toggleUsage}
-            latest={state.usage.latest}
-            history={state.usage.history}
-            status={state.usage.status}
-          />
-          {/* Tablet card and device history (desktop 2.8) go here once the
-              server sends their data; the web server does not yet. */}
-          <Downloads downloads={state.downloads} />
-        </aside>
+        )}
       </main>
 
+      <aside id="inspector" className={`inspector glass${inspectorOpen ? "" : " is-closed"}`} aria-label="Controls" hidden={!inspectorOpen}>
+        <div className="segmented" role="tablist" aria-label="Control sections">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              id={`tab-${item.id}`}
+              aria-selected={tab === item.id}
+              aria-controls={`panel-${item.id}`}
+              className={tab === item.id ? "is-selected" : ""}
+              onClick={() => chooseTab(item.id)}
+              title={item.label}
+            >
+              <Icon name={item.icon} size={16} />
+              <span>{item.label}</span>
+              {item.id === "tools" && state.downloads.length > 0 && <span className="badge">{state.downloads.length}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="inspector-body" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          {!ready && tab !== "usage" && tab !== "display" && (
+            <p className="inspector-note">
+              <Icon name="info" size={14} />
+              <span>Connect a device to use these controls.</span>
+            </p>
+          )}
+          {tab === "remote" && <RemotePanel ready={ready} send={send} runOp={runOp} />}
+          {tab === "apps" && <AppsPanel ready={ready} currentApp={state.vars.current_app ?? ""} runOp={runOp} />}
+          {tab === "tools" && (
+            <ToolsPanel
+              ready={ready}
+              runOp={runOp}
+              onInstall={install}
+              upload={upload}
+              capture={capture}
+              sessionStatus={state.vars.session_status ?? ""}
+              sessionDetail={state.vars.session_detail ?? ""}
+              showLaunchClaude={mode === "local"}
+              downloads={state.downloads}
+            />
+          )}
+          {tab === "display" && (
+            <DisplayPanel ready={ready} enabled={Boolean(snapshot?.display_protection)} guard={state.guard} send={send} />
+          )}
+          {tab === "usage" && <UsagePanel latest={state.usage.latest} history={state.usage.history} status={state.usage.status} />}
+        </div>
+      </aside>
+
+      <LogDrawer lines={state.log} onClear={() => dispatch({ type: "clear-log" })} onToast={toast} />
       <Toasts toasts={state.toasts} onDismiss={dismiss} />
+
       {confirm && confirming && (
-        <ConfirmDialog
+        <ConfirmSheet
           title={confirm.title}
           text={confirm.text}
           action={confirm.action}
@@ -188,7 +423,7 @@ export default function App() {
         />
       )}
       {addingKey && (
-        <KeyDialog
+        <KeySheet
           onClose={() => setAddingKey(false)}
           onDone={(text) => {
             setAddingKey(false);

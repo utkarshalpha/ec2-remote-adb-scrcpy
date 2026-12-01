@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { USAGE_HISTORY } from "../lib/store";
 import { USAGE_KEYS, type Tone, type UsageKey, type UsagePayload } from "../lib/protocol";
-import { Card, Pill } from "./Panels";
+import { StatusPill } from "./Panels";
 
 const LABELS: Record<UsageKey, string> = {
   cpu: "CPU",
@@ -61,15 +61,11 @@ function Graph({
   );
 }
 
-export function UsageCard({
-  open,
-  onToggle,
+export function UsagePanel({
   latest,
   history,
   status,
 }: {
-  open: boolean;
-  onToggle(open: boolean): void;
   latest: UsagePayload | null;
   history: Record<UsageKey | "network_tx", Array<number | null>>;
   status: { text: string; tone: Tone };
@@ -80,7 +76,11 @@ export function UsageCard({
   const hasData = history[selected].some((value) => value !== null);
 
   return (
-    <Card title="Usage" collapsible open={open} onToggle={onToggle} aside={open ? <Pill text={status.text} tone={status.tone} /> : undefined}>
+    <div className="stack">
+      <div className="usage-status">
+        <span className="secondary">Sampled every 2 s while this tab is open</span>
+        <StatusPill text={status.text} tone={status.tone} />
+      </div>
       <div className="usage">
         <ul className="usage-list" role="tablist" aria-label="Metric">
           {USAGE_KEYS.map((key) => (
@@ -96,7 +96,7 @@ export function UsageCard({
         <div className="usage-detail">
           <div className="usage-head">
             <strong className="usage-big">{view?.big ?? "—"}</strong>
-            <span className="note">{view?.subtitle}</span>
+            <span className="secondary">{view?.subtitle}</span>
           </div>
           <div className="graph-caption">
             <span>{view?.top_left}</span>
@@ -147,6 +147,6 @@ export function UsageCard({
           )}
         </div>
       </div>
-    </Card>
+    </div>
   );
 }

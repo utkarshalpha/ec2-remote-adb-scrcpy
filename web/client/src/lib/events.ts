@@ -59,12 +59,14 @@ export class EventsClient {
     socket.onclose = (event) => {
       if (this.socket !== socket) return;
       this.socket = null;
+      // A stopped client (React StrictMode mounts twice in development) must
+      // not report "closed" over the replacement client's open socket.
+      if (this.stopped) return;
       if (event.code === 4401) {
         this.onConnection("signed-out");
         return;
       }
       this.onConnection("closed");
-      if (this.stopped) return;
       const delay = Math.min(15_000, 500 * 2 ** this.attempt) * (0.75 + Math.random() * 0.5);
       this.attempt += 1;
       this.timer = window.setTimeout(() => this.open(), delay);

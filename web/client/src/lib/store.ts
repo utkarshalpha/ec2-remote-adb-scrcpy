@@ -16,8 +16,28 @@ export interface Download {
   size?: number;
 }
 
+/**
+ * What the operator's last Connect click is doing. The server reports the
+ * tunnel ("tunnel" events) and the snapshot ("state"), but never says in one
+ * place that a connect attempt failed, so the page keeps track itself:
+ *
+ * - requested: sent, the server has not answered yet
+ * - connecting: the server said "Connecting…" (tunnel tone pending)
+ * - online: the tunnel is live and a device answered
+ * - failed: the tunnel reported an error; ``error`` holds the server's reason
+ */
+export type ConnectPhase = "idle" | "requested" | "connecting" | "online" | "failed";
+
+export interface ConnectAttempt {
+  phase: ConnectPhase;
+  port: string;
+  startedAt: number | null;
+  error: string | null;
+}
+
 export interface State {
   connection: Connection;
+  connect: ConnectAttempt;
   snapshot: Snapshot | null;
   tunnel: { text: string; tone: Tone };
   vars: Record<string, string>;
@@ -38,8 +58,11 @@ export interface State {
 const emptyHistory = () =>
   Object.fromEntries([...USAGE_KEYS, "network_tx"].map((key) => [key, [] as Array<number | null>])) as State["usage"]["history"];
 
+const idleAttempt: ConnectAttempt = { phase: "idle", port: "", startedAt: null, error: null };
+
 export const initialState: State = {
   connection: "connecting",
+  connect: idleAttempt,
   snapshot: null,
   tunnel: { text: "Disconnected", tone: "idle" },
   vars: {},
@@ -56,12 +79,38 @@ export const initialState: State = {
 export type Action =
   | { type: "server"; event: ServerEvent }
   | { type: "connection"; connection: Connection }
+  | { type: "connect-request"; port: string; at: number }
+  | { type: "disconnect-request" }
   | { type: "toast"; level: string; text: string }
   | { type: "dismiss-toast"; id: number }
   | { type: "clear-log" }
   | { type: "local-log"; text: string };
 
 let toastId = 0;
+
+/**
+ * The port as web/session.py reads it (cdc_connection.parse_endpoint): a bare
+ * number, "host:17002", or a whole ssh command with the port in it.
+ */
+export function parsePort(value: string): number | null {
+  const text = value.trim();
+  if (!text) return null;
+  const valid = (digits: string) => {
+    const port = Number(digits);
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+  };
+  if (/^\d+$/.test(text)) return valid(text);
+  const colon = /:(\d{2,5})\b/.exec(text);
+  if (colon) return valid(colon[1]);
+  const bare = /\b(\d{4,5})\b/.exec(text);
+  if (bare) return valid(bare[1]);
+  return null;
+}
+
+/** True while a Connect click is still waiting for the server's verdict. */
+export function isConnecting(state: Pick<State, "connect">): boolean {
+  return state.connect.phase === "requested" || state.connect.phase === "connecting";
+}
 
 function addToast(state: State, level: string, text: string): State {
   toastId += 1;
@@ -77,7 +126,24 @@ function appendLog(log: string[], text: string): string[] {
 export function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "connection":
+      if (action.connection !== "open" && action.connection !== "connecting" && isConnecting(state)) {
+        // The answer to the connect would have come over this socket.
+        return {
+          ...state,
+          connection: action.connection,
+          connect: { ...state.connect, phase: "failed", error: "The console connection dropped while connecting. Try again." },
+          tunnel: { text: "Connection failed", tone: "error" },
+        };
+      }
       return { ...state, connection: action.connection };
+    case "connect-request":
+      return {
+        ...state,
+        connect: { phase: "requested", port: action.port, startedAt: action.at, error: null },
+        tunnel: { text: "Connecting…", tone: "pending" },
+      };
+    case "disconnect-request":
+      return { ...state, connect: { ...idleAttempt, port: state.connect.port } };
     case "toast":
       return addToast(state, action.level, action.text);
     case "dismiss-toast":
@@ -102,18 +168,31 @@ function applyEvent(state: State, event: ServerEvent): State {
         session_status: snapshot.session_status,
         session_detail: snapshot.session_detail,
       };
-      const tunnel = snapshot.connected
-        ? state.tunnel.tone === "idle" || state.tunnel.tone === "error"
-          ? { text: "Connected", tone: "online" }
-          : state.tunnel
-        : state.tunnel.tone === "pending"
-          ? state.tunnel
-          : { text: "Disconnected", tone: "idle" };
+      let tunnel = state.tunnel;
+      let connect = state.connect;
+      if (snapshot.connected) {
+        // Connected but no "Live on …" yet: the server is still reading the
+        // device. A tunnel already live (say after a page reload) is online.
+        if (state.tunnel.tone === "idle" || state.tunnel.tone === "error") tunnel = { text: "Connected", tone: "online" };
+        if (connect.phase === "idle" || connect.phase === "failed") {
+          connect = { ...connect, phase: "online", error: null };
+        }
+      } else if (state.tunnel.tone === "pending" || state.tunnel.tone === "error") {
+        // A connect still running, or one that just failed: the server
+        // follows "Connection failed" with a not-connected snapshot, and that
+        // must not wipe out the failure the operator needs to read.
+        tunnel = state.tunnel;
+        if (connect.phase === "online") connect = { ...connect, phase: "idle" };
+      } else {
+        tunnel = { text: "Disconnected", tone: "idle" };
+        if (connect.phase === "online") connect = { ...connect, phase: "idle" };
+      }
       return {
         ...state,
         snapshot,
         vars,
         tunnel,
+        connect,
         mirror: { state: snapshot.mirror_state, detail: state.mirror.detail },
       };
     }
@@ -121,12 +200,42 @@ function applyEvent(state: State, event: ServerEvent): State {
       return { ...state, vars: { ...state.vars, [event.name]: event.value } };
     case "button":
       return { ...state, buttons: { ...state.buttons, [event.name]: { text: event.text, state: event.state } } };
-    case "toast":
-      return addToast(state, event.level, event.text);
+    case "toast": {
+      const next = addToast(state, event.level, event.text);
+      const { phase, error } = state.connect;
+      // The server answers a port it cannot read with a warning toast and
+      // nothing else; after "Connection failed" its reason arrives as an
+      // error toast. Either way that text is the failure to show.
+      if (phase === "requested" && (event.level === "warning" || event.level === "error")) {
+        return {
+          ...next,
+          connect: { ...state.connect, phase: "failed", error: event.text },
+          tunnel: { text: "Connection failed", tone: "error" },
+        };
+      }
+      if (phase === "failed" && !error && event.level === "error") {
+        return { ...next, connect: { ...state.connect, error: event.text } };
+      }
+      return next;
+    }
     case "log":
       return { ...state, log: appendLog(state.log, event.text) };
-    case "tunnel":
-      return { ...state, tunnel: { text: event.text, tone: event.tone } };
+    case "tunnel": {
+      const tunnel = { text: event.text, tone: event.tone };
+      const connect = state.connect;
+      if (event.tone === "pending") {
+        return {
+          ...state,
+          tunnel,
+          connect: { ...connect, phase: "connecting", startedAt: connect.startedAt ?? Date.now(), error: null },
+        };
+      }
+      if (event.tone === "online") return { ...state, tunnel, connect: { ...connect, phase: "online", error: null } };
+      if (event.tone === "error") return { ...state, tunnel, connect: { ...connect, phase: "failed", error: null } };
+      // "Disconnected": keep a failure on screen, otherwise back to idle.
+      if (connect.phase === "failed") return { ...state, connect };
+      return { ...state, tunnel, connect: { ...connect, phase: "idle", error: null } };
+    }
     case "mirror_state":
       return { ...state, mirror: { state: event.state, detail: event.detail } };
     case "mirror_restart":

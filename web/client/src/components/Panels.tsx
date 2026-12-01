@@ -1,342 +1,228 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Command, OperationName, Snapshot, Tone } from "../lib/protocol";
-import { Icon } from "./Icon";
+import type { Download } from "../lib/store";
+import { Icon, Spinner } from "./Icon";
 
 type Send = (command: Command) => void;
 type RunOp = (name: OperationName) => void;
 
-export function Card({
-  title,
-  children,
-  aside,
-  collapsible = false,
-  open = true,
-  onToggle,
-}: {
-  title: string;
-  children: ReactNode;
-  aside?: ReactNode;
-  collapsible?: boolean;
-  open?: boolean;
-  onToggle?(open: boolean): void;
-}) {
+// ---------------------------------------------------------------- shared --
+export function StatusPill({ text, tone, busy = false }: { text: string; tone: Tone; busy?: boolean }) {
   return (
-    <section className="card">
-      <header className="card-head">
-        {collapsible ? (
-          <button className="card-toggle" aria-expanded={open} onClick={() => onToggle?.(!open)}>
-            <Icon name={open ? "down" : "right"} size={14} /> {title}
-          </button>
-        ) : (
-          <h2>{title}</h2>
-        )}
+    <span className={`pill tone-${tone}`}>
+      {busy ? <Spinner size={12} /> : <span className="dot" aria-hidden="true" />}
+      <span className="pill-text">{text}</span>
+    </span>
+  );
+}
+
+export function Group({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="group">
+      <header className="group-head">
+        <h3>{title}</h3>
         {aside}
       </header>
-      {open && <div className="card-body">{children}</div>}
+      {children}
     </section>
   );
 }
 
-export function Pill({ text, tone }: { text: string; tone: Tone }) {
-  return <span className={`pill tone-${tone}`}>{text}</span>;
-}
-
-function Disclosure({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="disclosure">
-      <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name={open ? "down" : "right"} size={14} /> {label}
-      </button>
-      {open && <div className="disclosure-body">{children}</div>}
-    </div>
-  );
-}
-
-// ------------------------------------------------------------ connection --
-export function ConnectionCard({
-  snapshot,
-  tunnel,
-  send,
-  onAddKey,
+/** A button with a symbol and a short label, the Mac "push button" shape. */
+function Action({
+  icon,
+  label,
+  onClick,
+  disabled,
+  tone,
 }: {
-  snapshot: Snapshot | null;
-  tunnel: { text: string; tone: Tone };
-  send: Send;
-  onAddKey(): void;
+  icon: string;
+  label: string;
+  onClick(): void;
+  disabled?: boolean;
+  tone?: "danger";
 }) {
-  const [port, setPort] = useState("");
-  useEffect(() => {
-    if (snapshot?.remote_port && !port) setPort(String(snapshot.remote_port));
-    // Only when the server first reports a port; typing should not be overwritten.
-  }, [snapshot?.remote_port]);
-
-  const connected = Boolean(snapshot?.connected);
-  const needsKey = snapshot?.mode === "local" && snapshot.has_key === false;
-  const identity = snapshot?.identity;
-
   return (
-    <Card title="Device" aside={<Pill text={tunnel.text} tone={tunnel.tone} />}>
-      <form
-        className="row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          send({ cmd: "connect", port });
-        }}
-      >
-        <input
-          aria-label="ADB port from the CDM website"
-          placeholder="Port, e.g. 17002"
-          value={port}
-          onChange={(event) => setPort(event.target.value)}
-          spellCheck={false}
-        />
-        {connected ? (
-          <button type="button" onClick={() => send({ cmd: "disconnect" })}>
-            Disconnect
-          </button>
-        ) : (
-          <button className="primary" type="submit" disabled={!port.trim() || needsKey}>
-            Connect
-          </button>
-        )}
-      </form>
-      {needsKey && (
-        <p className="note warning">
-          This computer has no cdm.convrse.ai SSH key yet.{" "}
-          <button className="link" onClick={onAddKey}>
-            Add the key
-          </button>
-        </p>
-      )}
-      <p className="route" title="Route">
-        {snapshot?.route ?? "Not connected"}
-      </p>
-      {snapshot && snapshot.devices.length > 1 && (
-        <select
-          aria-label="Device"
-          value={snapshot.device ?? ""}
-          onChange={(event) => send({ cmd: "select_device", address: event.target.value || null })}
-        >
-          {snapshot.devices.map((device) => (
-            <option key={device.address} value={device.address}>
-              {device.label}
-            </option>
-          ))}
-        </select>
-      )}
-      {identity && (
-        <div className="identity">
-          <strong>{identity.label}</strong>
-          <span>{identity.details}</span>
-        </div>
-      )}
-      {connected && (
-        <button className="link small" onClick={() => send({ cmd: "refresh" })}>
-          <Icon name="refresh" size={14} /> Refresh devices
-        </button>
-      )}
-    </Card>
-  );
-}
-
-// ---------------------------------------------------------------- stream --
-export function StreamCard({ snapshot, send }: { snapshot: Snapshot | null; send: Send }) {
-  const custom = snapshot?.custom;
-  const [draft, setDraft] = useState({ max_size: 960, fps: 60, bitrate_mbps: 4 });
-  useEffect(() => {
-    if (custom) setDraft({ max_size: custom.max_size, fps: custom.fps, bitrate_mbps: custom.bitrate_mbps });
-  }, [custom?.max_size, custom?.fps, custom?.bitrate_mbps]);
-
-  if (!snapshot) return null;
-  const caps = snapshot.capabilities;
-  return (
-    <Card title="Stream quality">
-      <select
-        aria-label="Stream preset"
-        value={snapshot.preset}
-        onChange={(event) => send({ cmd: "preset", name: event.target.value })}
-      >
-        {snapshot.presets.map((preset) => (
-          <option key={preset.name} value={preset.name}>
-            {preset.label}
-          </option>
-        ))}
-      </select>
-      {snapshot.preset === "Custom" && custom && (
-        <div className="custom-grid">
-          <label>
-            Resolution
-            <select
-              value={draft.max_size}
-              onChange={(event) => setDraft({ ...draft, max_size: Number(event.target.value) })}
-            >
-              {custom.resolutions.map((option) => (
-                <option key={option.label} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Frame rate
-            <select value={draft.fps} onChange={(event) => setDraft({ ...draft, fps: Number(event.target.value) })}>
-              {custom.fps_options.map((fps) => (
-                <option key={fps} value={fps}>
-                  {fps} FPS
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Bitrate (Mbps)
-            <input
-              type="number"
-              min={0.5}
-              max={40}
-              step={0.5}
-              value={draft.bitrate_mbps}
-              onChange={(event) => setDraft({ ...draft, bitrate_mbps: Number(event.target.value) })}
-            />
-          </label>
-          <button onClick={() => send({ cmd: "preset", name: "Custom", custom: draft })}>Apply</button>
-        </div>
-      )}
-      {caps && (
-        <p className="note">
-          {caps.width && caps.height ? `${caps.width}×${caps.height}` : "Size unknown"}
-          {caps.refresh_hz ? ` · ${Math.round(caps.refresh_hz)} Hz` : ""}
-          {caps.h264_encoder ? ` · ${caps.h264_encoder}` : ""}
-          {caps.probe_error ? ` · ${caps.probe_error}` : ""}
-        </p>
-      )}
-    </Card>
-  );
-}
-
-// ---------------------------------------------------------------- remote --
-function KeyButton({ icon, label, onClick, disabled }: { icon: string; label: string; onClick(): void; disabled: boolean }) {
-  return (
-    <button className="key" title={label} aria-label={label} onClick={onClick} disabled={disabled}>
-      <Icon name={icon} />
+    <button className={`action${tone ? ` ${tone}` : ""}`} onClick={onClick} disabled={disabled}>
+      <Icon name={icon} size={16} />
+      <span>{label}</span>
     </button>
   );
 }
 
-export function RemoteCard({ ready, send, runOp }: { ready: boolean; send: Send; runOp: RunOp }) {
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <p className="notice">
+      <Icon name="info" size={14} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+// ---------------------------------------------------------------- remote --
+function RoundKey({
+  icon,
+  label,
+  onClick,
+  disabled,
+  tone,
+}: {
+  icon: string;
+  label: string;
+  onClick(): void;
+  disabled: boolean;
+  tone?: "power";
+}) {
+  return (
+    <button className={`round-key${tone ? ` ${tone}` : ""}`} title={label} aria-label={label} onClick={onClick} disabled={disabled}>
+      <Icon name={icon} size={18} />
+    </button>
+  );
+}
+
+/**
+ * The signature: a clickpad like a TV remote's. Four wedges around a round
+ * OK key; each wedge is a whole button, clipped to its quarter of the ring.
+ */
+function ClickPad({ press, disabled }: { press(code: number): void; disabled: boolean }) {
+  const wedge = (dir: "up" | "right" | "down" | "left", code: number, label: string) => (
+    <button className={`wedge wedge-${dir}`} aria-label={label} title={label} onClick={() => press(code)} disabled={disabled}>
+      <Icon name={dir} size={18} />
+    </button>
+  );
+  return (
+    <div className="clickpad" role="group" aria-label="Direction pad">
+      {wedge("up", 19, "Up")}
+      {wedge("right", 22, "Right")}
+      {wedge("down", 20, "Down")}
+      {wedge("left", 21, "Left")}
+      <button className="ok" aria-label="OK (centre)" title="OK (centre)" onClick={() => press(23)} disabled={disabled}>
+        OK
+      </button>
+    </div>
+  );
+}
+
+export function RemotePanel({ ready, send, runOp }: { ready: boolean; send: Send; runOp: RunOp }) {
   const key = (code: number) => send({ cmd: "key", code: String(code) });
   const [custom, setCustom] = useState("");
   const off = !ready;
   return (
-    <Card title="Remote control">
-      <div className="remote">
-        <div className="keys">
-          <KeyButton icon="back" label="Back" onClick={() => key(4)} disabled={off} />
-          <KeyButton icon="home" label="Home" onClick={() => key(3)} disabled={off} />
-          <KeyButton icon="recents" label="Recent apps" onClick={() => key(187)} disabled={off} />
-          <KeyButton icon="menu" label="Menu" onClick={() => key(82)} disabled={off} />
-          <KeyButton icon="ok" label="OK" onClick={() => key(66)} disabled={off} />
-          <KeyButton icon="power" label="Power" onClick={() => key(26)} disabled={off} />
-          <KeyButton icon="mute" label="Mute" onClick={() => key(164)} disabled={off} />
-          <KeyButton icon="screenshot" label="Screenshot" onClick={() => runOp("screenshot")} disabled={off} />
-          <KeyButton icon="settings" label="Device settings" onClick={() => runOp("device_settings")} disabled={off} />
-        </div>
-        <div className="rocker" role="group" aria-label="Volume">
-          <button title="Volume up" aria-label="Volume up" onClick={() => key(24)} disabled={off}>
-            <Icon name="plus" />
-          </button>
-          <span className="rocker-glyph">
-            <Icon name="sound" size={14} />
+    <div className="remote">
+      <div className="remote-body">
+        <div className="remote-top">
+          <RoundKey icon="power" label="Power" onClick={() => key(26)} disabled={off} tone="power" />
+          <span className="remote-brand" aria-hidden="true">
+            CONVRSE
           </span>
-          <button title="Volume down" aria-label="Volume down" onClick={() => key(25)} disabled={off}>
-            <Icon name="minus" />
-          </button>
+          <RoundKey icon="settings" label="Device settings" onClick={() => runOp("device_settings")} disabled={off} />
+        </div>
+
+        <ClickPad press={key} disabled={off} />
+
+        <div className="remote-row">
+          <RoundKey icon="back" label="Back" onClick={() => key(4)} disabled={off} />
+          <RoundKey icon="home" label="Home" onClick={() => key(3)} disabled={off} />
+          <RoundKey icon="recents" label="Recent apps" onClick={() => key(187)} disabled={off} />
+          <RoundKey icon="menu" label="Menu" onClick={() => key(82)} disabled={off} />
+        </div>
+
+        <div className="remote-lower">
+          <div className="rocker" role="group" aria-label="Volume">
+            <button title="Volume up" aria-label="Volume up" onClick={() => key(24)} disabled={off}>
+              <Icon name="plus" size={16} />
+            </button>
+            <span className="rocker-label" aria-hidden="true">
+              VOL
+            </span>
+            <button title="Volume down" aria-label="Volume down" onClick={() => key(25)} disabled={off}>
+              <Icon name="minus" size={16} />
+            </button>
+          </div>
+          <div className="remote-media">
+            <div className="remote-row tight">
+              <RoundKey icon="previous" label="Previous" onClick={() => key(88)} disabled={off} />
+              <RoundKey icon="play" label="Play / pause" onClick={() => key(85)} disabled={off} />
+              <RoundKey icon="next" label="Next" onClick={() => key(87)} disabled={off} />
+            </div>
+            <div className="remote-row tight">
+              <RoundKey icon="mute" label="Mute" onClick={() => key(164)} disabled={off} />
+              <RoundKey icon="screenshot" label="Screenshot" onClick={() => runOp("screenshot")} disabled={off} />
+              <RoundKey icon="enter" label="Enter" onClick={() => key(66)} disabled={off} />
+            </div>
+          </div>
         </div>
       </div>
-      <div className="dpad" role="group" aria-label="Direction pad">
-        <span />
-        <KeyButton icon="up" label="Up" onClick={() => key(19)} disabled={off} />
-        <span />
-        <KeyButton icon="left" label="Left" onClick={() => key(21)} disabled={off} />
-        <KeyButton icon="ok" label="Centre" onClick={() => key(23)} disabled={off} />
-        <KeyButton icon="right" label="Right" onClick={() => key(22)} disabled={off} />
-        <span />
-        <KeyButton icon="down" label="Down" onClick={() => key(20)} disabled={off} />
-        <span />
-      </div>
-      <div className="grid3">
-        <KeyButton icon="previous" label="Previous" onClick={() => key(88)} disabled={off} />
-        <KeyButton icon="play" label="Play / pause" onClick={() => key(85)} disabled={off} />
-        <KeyButton icon="next" label="Next" onClick={() => key(87)} disabled={off} />
-      </div>
-      <Disclosure label="More controls">
-        <div className="grid2">
-          <button onClick={() => key(224)} disabled={off}>
-            <Icon name="wake" /> Wake
-          </button>
-          <button onClick={() => key(223)} disabled={off}>
-            <Icon name="sleep" /> Sleep
-          </button>
+
+      <Group title="Power state">
+        <div className="segmented-actions">
+          <Action icon="wake" label="Wake" onClick={() => key(224)} disabled={off} />
+          <Action icon="sleep" label="Sleep" onClick={() => key(223)} disabled={off} />
         </div>
+      </Group>
+
+      <Group title="Key code">
         <form
-          className="row"
+          className="field-row"
           onSubmit={(event) => {
             event.preventDefault();
             send({ cmd: "key", code: custom.trim() });
           }}
         >
           <input
-            aria-label="Key code"
-            placeholder="Key code"
+            aria-label="Android key code"
+            placeholder="Android key code, e.g. 66"
             inputMode="numeric"
             value={custom}
             onChange={(event) => setCustom(event.target.value)}
           />
           <button type="submit" disabled={off || !custom.trim()}>
-            Send key code
+            Send
           </button>
         </form>
-      </Disclosure>
-    </Card>
+      </Group>
+    </div>
   );
 }
 
-// -------------------------------------------------------------- recovery --
-export function RecoveryCard({ ready, currentApp, runOp }: { ready: boolean; currentApp: string; runOp: RunOp }) {
+// ------------------------------------------------------------------ apps --
+export function AppsPanel({ ready, currentApp, runOp }: { ready: boolean; currentApp: string; runOp: RunOp }) {
   const off = !ready;
   return (
-    <Card title="App recovery">
-      <p className="note mono">{currentApp || "Foreground package: —"}</p>
-      <div className="grid2">
-        <button onClick={() => runOp("restart_app")} disabled={off}>
-          Restart app
-        </button>
-        <button onClick={() => runOp("force_stop")} disabled={off}>
-          Force stop
-        </button>
-        <button onClick={() => runOp("clear_cache")} disabled={off}>
-          Clear cache
-        </button>
-        <button onClick={() => runOp("export_logs")} disabled={off}>
-          Export logs
-        </button>
-      </div>
-      <Disclosure label="More recovery">
-        <div className="grid2">
-          <button onClick={() => runOp("close_background")} disabled={off}>
-            Close background
-          </button>
-          <button className="danger" onClick={() => runOp("clear_data")} disabled={off}>
-            Clear data…
-          </button>
+    <div className="stack">
+      <Group title="On screen">
+        <p className="package" title="Foreground package">
+          <Icon name="apps" size={14} />
+          <span>{currentApp || "Foreground package: —"}</span>
+        </p>
+      </Group>
+      <Group title="Recover">
+        <div className="action-grid">
+          <Action icon="restart" label="Restart app" onClick={() => runOp("restart_app")} disabled={off} />
+          <Action icon="hand" label="Force stop" onClick={() => runOp("force_stop")} disabled={off} />
+          <Action icon="sparkle" label="Clear cache" onClick={() => runOp("clear_cache")} disabled={off} />
+          <Action icon="doc" label="Export logs" onClick={() => runOp("export_logs")} disabled={off} />
         </div>
-      </Disclosure>
-    </Card>
+      </Group>
+      <Group title="Needs confirmation">
+        <div className="action-grid">
+          <Action icon="close" label="Close background…" onClick={() => runOp("close_background")} disabled={off} />
+          <Action icon="trash" label="Clear data…" onClick={() => runOp("clear_data")} disabled={off} tone="danger" />
+        </div>
+      </Group>
+    </div>
   );
 }
 
 // ----------------------------------------------------------------- tools --
-export function ToolsCard({
+function sizeText(size?: number) {
+  if (size == null) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function ToolsPanel({
   ready,
   runOp,
   onInstall,
@@ -345,6 +231,7 @@ export function ToolsCard({
   sessionStatus,
   sessionDetail,
   showLaunchClaude,
+  downloads,
 }: {
   ready: boolean;
   runOp: RunOp;
@@ -354,64 +241,107 @@ export function ToolsCard({
   sessionStatus: string;
   sessionDetail: string;
   showLaunchClaude: boolean;
+  downloads: Download[];
 }) {
   const off = !ready;
+  const uploadOff = off || Boolean(upload);
   return (
-    <Card title="Tools">
-      <div className="grid2">
-        <label className={`button${off || upload ? " disabled" : ""}`}>
-          Install APK…
+    <div className="stack">
+      <Group title="Install">
+        <label className={`action drop${uploadOff ? " is-disabled" : ""}`}>
+          <Icon name="install" size={16} />
+          <span>Install APK…</span>
           <input
             type="file"
             accept=".apk,application/vnd.android.package-archive"
             multiple
-            hidden
-            disabled={off || Boolean(upload)}
+            className="visually-hidden"
+            disabled={uploadOff}
             onChange={(event) => {
               if (event.target.files?.length) onInstall(event.target.files);
               event.target.value = "";
             }}
           />
         </label>
-        <button onClick={() => runOp("open_cleanup")} disabled={off}>
-          Open CleanUp
-        </button>
-        <button onClick={() => runOp("open_store")} disabled={off}>
-          Open Store
-        </button>
-        {showLaunchClaude && (
-          <button onClick={() => runOp("launch_claude")} disabled={off}>
-            Launch Claude
-          </button>
+        {upload && (
+          <div className="progress" role="progressbar" aria-label={`Uploading ${upload.name}`} aria-valuenow={upload.percent} aria-valuemin={0} aria-valuemax={100}>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${upload.percent}%` }} />
+            </div>
+            <span>
+              {upload.percent < 100 ? `Uploading ${upload.name} · ${upload.percent}%` : `Installing ${upload.name}…`}
+            </span>
+          </div>
         )}
-      </div>
-      {upload && (
-        <div className="progress" aria-label={`Uploading ${upload.name}`}>
-          <div className="progress-bar" style={{ width: `${upload.percent}%` }} />
-          <span>
-            {upload.percent < 100 ? `Uploading ${upload.name} · ${upload.percent}%` : `Installing ${upload.name}…`}
-          </span>
+      </Group>
+      <Group title="Open on the device">
+        <div className="action-grid">
+          <Action icon="sparkle" label="CleanUp" onClick={() => runOp("open_cleanup")} disabled={off} />
+          <Action icon="bag" label="Store" onClick={() => runOp("open_store")} disabled={off} />
+          {showLaunchClaude && (
+            <Action icon="terminal" label="Launch Claude" onClick={() => runOp("launch_claude")} disabled={off} />
+          )}
         </div>
+      </Group>
+      <Group title="Diagnostic session">
+        <div className="session">
+          <button
+            className={`action${capture.running ? " danger" : ""}`}
+            onClick={() => runOp("diagnostic_session")}
+            disabled={off && !capture.running}
+          >
+            <Icon name={capture.running ? "stop" : "record"} size={16} />
+            <span>{capture.text}</span>
+          </button>
+          <div className="session-text">
+            <strong>{sessionStatus}</strong>
+            {sessionDetail && <span>{sessionDetail}</span>}
+          </div>
+        </div>
+      </Group>
+      {downloads.length > 0 && (
+        <Group title="Files from the device">
+          <ul className="downloads">
+            {downloads.map((file) => (
+              <li key={file.id}>
+                <a href={`/api/download/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`} download>
+                  <Icon name="download" size={14} />
+                  <span>{file.name}</span>
+                </a>
+                <span className="secondary">{sizeText(file.size)}</span>
+              </li>
+            ))}
+          </ul>
+        </Group>
       )}
-      <div className="session">
-        <button
-          className={capture.running ? "danger" : ""}
-          onClick={() => runOp("diagnostic_session")}
-          disabled={off && !capture.running}
-        >
-          {capture.text}
-        </button>
-        <div>
-          <strong>{sessionStatus}</strong>
-          {sessionDetail && <span className="note">{sessionDetail}</span>}
-        </div>
-      </div>
-    </Card>
+    </div>
   );
 }
 
 // ----------------------------------------------------------------- guard --
-export function GuardCard({
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange(checked: boolean): void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <label className="switch-row">
+      <span className="switch-text">
+        <span>{label}</span>
+        {description && <small>{description}</small>}
+      </span>
+      <input type="checkbox" role="switch" className="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    </label>
+  );
+}
+
+export function DisplayPanel({
   ready,
   enabled,
   guard,
@@ -423,34 +353,105 @@ export function GuardCard({
   send: Send;
 }) {
   return (
-    <Card title="Display processing" aside={guard.text ? <Pill text={guard.text} tone={guard.tone} /> : undefined}>
-      <label className="switch">
-        <input
-          type="checkbox"
+    <div className="stack">
+      <Group title="Display protection" aside={guard.text ? <StatusPill text={guard.text} tone={guard.tone} /> : undefined}>
+        <Switch
           checked={enabled}
-          onChange={(event) => send({ cmd: "display_protection", enabled: event.target.checked })}
+          onChange={(checked) => send({ cmd: "display_protection", enabled: checked })}
+          label="Keep AI picture processing off"
+          description="Checked every 15 s while a device is connected."
         />
-        <span>Display protection</span>
-        <small>Keeps the box's AI picture processing off while connected (checked every 15 s).</small>
-      </label>
-      {guard.rows.length > 0 && (
-        <dl className="guard-rows">
-          {guard.rows.map((row) => (
-            <div key={row.name}>
-              <dt>{row.name}</dt>
-              <dd className={`tone-${row.tone}`}>{row.value}</dd>
-            </div>
+      </Group>
+      <Group title="Processing on this device">
+        {guard.rows.length > 0 ? (
+          <dl className="status-rows">
+            {guard.rows.map((row) => (
+              <div key={row.name}>
+                <dt>{row.name}</dt>
+                <dd className={`tone-${row.tone}`}>
+                  <span className="dot" aria-hidden="true" />
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <Notice>{ready ? "Verify to read the device's picture settings." : "Connect a device to read its picture settings."}</Notice>
+        )}
+        <div className="action-grid">
+          <Action icon="check" label="Verify now" onClick={() => send({ cmd: "guard_verify" })} disabled={!ready} />
+          <Action icon="shield" label="Turn processing off" onClick={() => send({ cmd: "guard_off" })} disabled={!ready} />
+        </div>
+      </Group>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- stream --
+export function CustomStream({ snapshot, send, onDone }: { snapshot: Snapshot; send: Send; onDone(): void }) {
+  const custom = snapshot.custom;
+  const [draft, setDraft] = useState({ max_size: custom.max_size, fps: custom.fps, bitrate_mbps: custom.bitrate_mbps });
+  useEffect(() => {
+    setDraft({ max_size: custom.max_size, fps: custom.fps, bitrate_mbps: custom.bitrate_mbps });
+  }, [custom.max_size, custom.fps, custom.bitrate_mbps]);
+  const caps = snapshot.capabilities;
+  return (
+    <form
+      className="custom-stream"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send({ cmd: "preset", name: "Custom", custom: draft });
+        onDone();
+      }}
+    >
+      <h3>Custom stream</h3>
+      <label>
+        <span>Resolution</span>
+        <select value={draft.max_size} onChange={(event) => setDraft({ ...draft, max_size: Number(event.target.value) })}>
+          {custom.resolutions.map((option) => (
+            <option key={option.label} value={option.value}>
+              {option.label}
+            </option>
           ))}
-        </dl>
+        </select>
+      </label>
+      <label>
+        <span>Frame rate</span>
+        <select value={draft.fps} onChange={(event) => setDraft({ ...draft, fps: Number(event.target.value) })}>
+          {custom.fps_options.map((fps) => (
+            <option key={fps} value={fps}>
+              {fps} FPS
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>Bitrate (Mbps)</span>
+        <input
+          type="number"
+          min={0.5}
+          max={40}
+          step={0.5}
+          value={draft.bitrate_mbps}
+          onChange={(event) => setDraft({ ...draft, bitrate_mbps: Number(event.target.value) })}
+        />
+      </label>
+      {caps && (
+        <p className="secondary">
+          {caps.width && caps.height ? `${caps.width}×${caps.height}` : "Size unknown"}
+          {caps.refresh_hz ? ` · ${Math.round(caps.refresh_hz)} Hz` : ""}
+          {caps.h264_encoder ? ` · ${caps.h264_encoder}` : ""}
+          {caps.probe_error ? ` · ${caps.probe_error}` : ""}
+        </p>
       )}
-      <div className="grid2">
-        <button onClick={() => send({ cmd: "guard_verify" })} disabled={!ready}>
-          Verify now
+      <div className="sheet-buttons">
+        <button type="button" onClick={onDone}>
+          Cancel
         </button>
-        <button onClick={() => send({ cmd: "guard_off" })} disabled={!ready}>
-          Turn processing off
+        <button type="submit" className="primary">
+          Apply
         </button>
       </div>
-    </Card>
+    </form>
   );
 }
