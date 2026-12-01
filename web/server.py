@@ -1,0 +1,435 @@
+"""Convrse Device Control for the browser.
+
+    python web/server.py                       # local mode, http://127.0.0.1:8765
+    CDC_WEB_MODE=gateway CDC_WEB_PASSWORD=... python web/server.py --host 0.0.0.0
+
+Local mode binds to 127.0.0.1 only and needs no login: it is the operator's own
+computer, exactly like the desktop app. Gateway mode serves several operators
+on cdm.convrse.ai and requires a login; put it behind HTTPS (nginx or similar).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+for path in (HERE, ROOT):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket  # noqa: E402
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
+
+import cdc_connection as conn  # noqa: E402
+import cdc_stream  # noqa: E402
+import scrcpy_remote as legacy  # noqa: E402
+from mirror import TAG_VIDEO  # noqa: E402
+from session import MODE_GATEWAY, MODE_LOCAL, OperatorSession  # noqa: E402
+
+APP_VERSION = "2.6.0"
+COOKIE = "cdc_session"
+SESSION_IDLE_SECONDS = 15 * 60
+MAX_APK_BYTES = 1024 * 1024 * 1024        # 1 GB, generous for split bundles
+
+# Operations a button may run, mapped to the desktop method behind it.
+# confirm=True means the page must have asked the operator first.
+OPERATIONS = {
+    "screenshot": ("screenshot", False),
+    "device_settings": ("open_device_settings", False),
+    "restart_app": ("restart_current", False),
+    "force_stop": ("force_stop_current", False),
+    "clear_cache": ("clear_current_cache", False),
+    "close_background": ("close_background_apps", True),
+    "export_logs": ("save_recent_logs", False),
+    "clear_data": ("clear_current_data", True),
+    "open_cleanup": ("open_cleanup_app", False),
+    "open_store": ("open_convrse_store", False),
+    "diagnostic_session": ("toggle_debug_capture", False),
+    "launch_claude": ("run_claude", False),
+}
+LOCAL_ONLY_OPERATIONS = {"launch_claude"}
+
+
+class Settings:
+    def __init__(self):
+        self.mode = os.environ.get("CDC_WEB_MODE", MODE_LOCAL).strip().lower()
+        if self.mode not in (MODE_LOCAL, MODE_GATEWAY):
+            raise SystemExit(f"CDC_WEB_MODE must be local or gateway, not {self.mode!r}")
+        self.password = os.environ.get("CDC_WEB_PASSWORD", "")
+        if self.mode == MODE_GATEWAY and len(self.password) < 12:
+            raise SystemExit("Gateway mode needs CDC_WEB_PASSWORD of at least 12 characters.")
+        self.secret = (os.environ.get("CDC_WEB_SECRET") or secrets.token_hex(32)).encode()
+        self.data_dir = Path(os.environ.get("CDC_WEB_DATA") or (conn.app_data_dir() / "web"))
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        if self.mode == MODE_GATEWAY:
+            # On cdm.convrse.ai every adb call goes to the gateway's own ADB
+            # server, the one whose key the tablets trust.
+            os.environ["ADB_SERVER_SOCKET"] = os.environ.get(
+                "CDC_WEB_ADB_SERVER_SOCKET",
+                f"tcp:127.0.0.1:{conn.GATEWAY_ADB_PORT}")
+
+
+settings = Settings()
+app = FastAPI(title="Convrse Device Control", docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+sessions: dict[str, OperatorSession] = {}
+sockets: dict[str, set[WebSocket]] = {}
+last_seen: dict[str, float] = {}
+
+
+# ------------------------------------------------------------------ auth --
+def _sign(value: str) -> str:
+    mac = hmac.new(settings.secret, value.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{value}.{mac}"
+
+
+def _unsign(token: str | None) -> str | None:
+    if not token or "." not in token:
+        return None
+    value, mac = token.rsplit(".", 1)
+    expected = hmac.new(settings.secret, value.encode(), hashlib.sha256).hexdigest()[:32]
+    return value if hmac.compare_digest(mac, expected) else None
+
+
+def _operator_from(token):
+    value = _unsign(token)
+    if not value:
+        return None, None
+    session_id, _, operator = value.partition(":")
+    return session_id, operator or None
+
+
+def _session_for(token, create_loop=None):
+    session_id, operator = _operator_from(token)
+    if not session_id:
+        return None
+    session = sessions.get(session_id)
+    if session is None and create_loop is not None:
+        session = OperatorSession(session_id, operator, settings.mode,
+                                  lambda message, sid=session_id: _broadcast(sid, message),
+                                  create_loop, settings.data_dir)
+        sessions[session_id] = session
+    last_seen[session_id] = time.time()
+    return session
+
+
+def _new_token(operator):
+    return _sign(f"{secrets.token_hex(16)}:{operator}")
+
+
+def _require(request: Request) -> OperatorSession:
+    session = _session_for(request.cookies.get(COOKIE), asyncio.get_running_loop())
+    if session is None:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    return session
+
+
+def _broadcast(session_id, message):
+    text = json.dumps(message, default=str)
+    for socket in list(sockets.get(session_id, ())):
+        asyncio.ensure_future(_safe_send(socket, text))
+
+
+async def _safe_send(socket, text):
+    try:
+        await socket.send_text(text)
+    except Exception:
+        pass
+
+
+# ----------------------------------------------------------------- pages --
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    token = request.cookies.get(COOKIE)
+    if settings.mode == MODE_LOCAL and not _unsign(token):
+        response = HTMLResponse((HERE / "static" / "index.html").read_text(encoding="utf-8"))
+        response.set_cookie(COOKIE, _new_token(getpass.getuser()), httponly=True, samesite="strict")
+        return response
+    if not _unsign(token):
+        return RedirectResponse("/login")
+    return HTMLResponse((HERE / "static" / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page():
+    if settings.mode == MODE_LOCAL:
+        return RedirectResponse("/")
+    return HTMLResponse((HERE / "static" / "login.html").read_text(encoding="utf-8"))
+
+
+_failed_logins: dict[str, list[float]] = {}
+
+
+@app.post("/login")
+async def login(request: Request, name: str = Form(...), password: str = Form(...)):
+    client = request.client.host if request.client else "?"
+    recent = [t for t in _failed_logins.get(client, []) if time.time() - t < 300]
+    if len(recent) >= 8:
+        raise HTTPException(status_code=429, detail="Too many attempts; wait five minutes.")
+    name = " ".join(name.split())[:40]
+    if not name or not hmac.compare_digest(password.encode(), settings.password.encode()):
+        _failed_logins[client] = recent + [time.time()]
+        return RedirectResponse("/login?failed=1", status_code=303)
+    response = RedirectResponse("/", status_code=303)
+    response.set_cookie(COOKIE, _new_token(name), httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https")
+    return response
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    session_id, _ = _operator_from(request.cookies.get(COOKIE))
+    session = sessions.pop(session_id, None) if session_id else None
+    if session is not None:
+        await asyncio.to_thread(session.close)
+    response = RedirectResponse("/login" if settings.mode == MODE_GATEWAY else "/", status_code=303)
+    response.delete_cookie(COOKIE)
+    return response
+
+
+@app.get("/api/info")
+async def info(request: Request):
+    session = _require(request)
+    return {"version": APP_VERSION, "mode": settings.mode, "operator": session.operator,
+            "gateway": legacy.SSH_HOST, "adb": legacy.ADB,
+            "local_only": sorted(LOCAL_ONLY_OPERATIONS) if settings.mode == MODE_GATEWAY else []}
+
+
+# ------------------------------------------------------------ uploads etc --
+@app.post("/api/apk")
+async def upload_apk(request: Request, files: list[UploadFile] = File(...)):
+    session = _require(request)
+    if not session.serial:
+        raise HTTPException(status_code=409, detail="No active device")
+    folder = settings.data_dir / "uploads" / secrets.token_hex(8)
+    folder.mkdir(parents=True, exist_ok=True)
+    paths, total = [], 0
+    for upload in files:
+        name = os.path.basename(upload.filename or "app.apk")
+        if not name.lower().endswith(".apk"):
+            raise HTTPException(status_code=400, detail=f"{name} is not an .apk")
+        target = folder / name
+        with target.open("wb") as handle:
+            while chunk := await upload.read(1 << 20):
+                total += len(chunk)
+                if total > MAX_APK_BYTES:
+                    raise HTTPException(status_code=413, detail="APK upload too large")
+                handle.write(chunk)
+        paths.append(str(target))
+    await asyncio.to_thread(session.host.call, "install_apk", uploads=paths)
+    return {"ok": True, "files": [os.path.basename(p) for p in paths]}
+
+
+@app.post("/api/key")
+async def import_key(request: Request, text: str = Form(""), file: UploadFile | None = File(None)):
+    session = _require(request)
+    if settings.mode != MODE_LOCAL:
+        raise HTTPException(status_code=404, detail="The gateway needs no SSH key")
+    try:
+        if file is not None and file.filename:
+            body = (await file.read()).decode("utf-8", "strict")
+            path = conn.import_key_text(body)
+        else:
+            path = conn.import_key_text(text)
+    except (conn.KeyImportError, UnicodeDecodeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    session.log(f"[Key] Stored at {path} with access limited to this account.")
+    session.push_state()
+    return {"ok": True}
+
+
+@app.get("/api/download/{download_id}/{name}")
+async def download(request: Request, download_id: str, name: str):
+    session = _require(request)
+    path = session.host.download_path(download_id, name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path, filename=path.name)
+
+
+# --------------------------------------------------------------- events --
+@app.websocket("/ws/events")
+async def events(socket: WebSocket):
+    session = _session_for(socket.cookies.get(COOKIE), asyncio.get_running_loop())
+    if session is None:
+        await socket.close(code=4401)
+        return
+    await socket.accept()
+    sockets.setdefault(session.id, set()).add(socket)
+    await socket.send_text(json.dumps(session.snapshot(), default=str))
+    try:
+        while True:
+            message = json.loads(await socket.receive_text())
+            last_seen[session.id] = time.time()
+            asyncio.create_task(_handle(session, message))
+    except (WebSocketDisconnect, RuntimeError, json.JSONDecodeError):
+        pass
+    finally:
+        sockets.get(session.id, set()).discard(socket)
+        if not sockets.get(session.id):
+            session.set_usage(False)
+
+
+async def _handle(session: OperatorSession, message: dict):
+    command = message.get("cmd")
+    try:
+        if command == "connect":
+            await asyncio.to_thread(session.connect, str(message.get("port", "")))
+        elif command == "disconnect":
+            await asyncio.to_thread(session.disconnect)
+        elif command == "refresh":
+            await asyncio.to_thread(session.refresh_devices)
+        elif command == "select_device":
+            await asyncio.to_thread(session.select_device, message.get("address"))
+        elif command == "preset":
+            await asyncio.to_thread(session.set_preset, str(message.get("name")),
+                                    message.get("custom"))
+        elif command == "display_protection":
+            await asyncio.to_thread(session.set_display_protection, bool(message.get("enabled")))
+        elif command == "guard_off":
+            await asyncio.to_thread(session.run_guard, True, True)
+        elif command == "guard_verify":
+            await asyncio.to_thread(session.verify_guard)
+        elif command == "usage":
+            session.set_usage(bool(message.get("on")))
+        elif command == "key":
+            code = str(message.get("code", "")).strip()
+            if not code.isdigit():
+                session.emit("toast", {"level": "warning",
+                                       "text": "Enter a numeric Android keyevent code, for example 66."})
+                return
+            await asyncio.to_thread(session.host.call, "send_keyevent", code)
+        elif command == "op":
+            name = str(message.get("name"))
+            if name not in OPERATIONS:
+                return
+            if name in LOCAL_ONLY_OPERATIONS and settings.mode != MODE_LOCAL:
+                session.emit("toast", {"level": "info",
+                                       "text": "Launch Claude opens a terminal on your own computer, "
+                                               "so it is only available in the local app."})
+                return
+            method, needs_confirm = OPERATIONS[name]
+            confirmed = bool(message.get("confirmed")) if needs_confirm else False
+            if needs_confirm and not confirmed:
+                return
+            await asyncio.to_thread(session.host.call, method, confirmed=confirmed)
+            session.push_state()
+        elif command == "state":
+            session.push_state()
+    except Exception as exc:
+        session.log(f"[ERROR] {command}: {exc}")
+        session.emit("toast", {"level": "error", "text": str(exc)})
+
+
+# --------------------------------------------------------------- mirror --
+@app.websocket("/ws/mirror")
+async def mirror(socket: WebSocket):
+    session = _session_for(socket.cookies.get(COOKIE), asyncio.get_running_loop())
+    if session is None:
+        await socket.close(code=4401)
+        return
+    await socket.accept()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=600)
+
+    async def send(data):
+        # A slow browser must not stall the device socket: drop video rather
+        # than build up seconds of latency, and ask for a fresh key frame.
+        try:
+            queue.put_nowait(data)
+        except asyncio.QueueFull:
+            # Keep codec setup, sessions, audio and status; drop only queued
+            # video frames, then ask the device for a fresh key frame.
+            kept = []
+            while not queue.empty():
+                item = queue.get_nowait()
+                if isinstance(item, str) or item[0] != TAG_VIDEO:
+                    kept.append(item)
+            for item in kept[-500:]:
+                queue.put_nowait(item)
+            await session.control({"t": "reset_video"})
+
+    async def writer():
+        while True:
+            data = await queue.get()
+            if isinstance(data, str):
+                await socket.send_text(data)
+            else:
+                await socket.send_bytes(data)
+
+    writer_task = asyncio.create_task(writer())
+    try:
+        await session.start_mirror(send)
+        while True:
+            message = json.loads(await socket.receive_text())
+            if message.get("t") == "stop":
+                break
+            await session.control(message)
+    except (WebSocketDisconnect, RuntimeError, json.JSONDecodeError):
+        pass
+    except Exception as exc:
+        session.log(f"[Mirror] {exc}")
+        try:
+            await socket.send_text(json.dumps({"type": "mirror", "state": "failed", "detail": str(exc)}))
+        except Exception:
+            pass
+    finally:
+        writer_task.cancel()
+        await session.stop_mirror()
+        try:
+            await socket.close()
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------- lifecycle --
+async def _reap_idle_sessions():
+    while True:
+        await asyncio.sleep(60)
+        now = time.time()
+        for session_id in list(sessions):
+            if sockets.get(session_id):
+                continue
+            if now - last_seen.get(session_id, now) > SESSION_IDLE_SECONDS:
+                session = sessions.pop(session_id)
+                await asyncio.to_thread(session.close)
+
+
+@app.on_event("startup")
+async def _startup():
+    asyncio.create_task(_reap_idle_sessions())
+
+
+@app.on_event("shutdown")
+async def _shutdown():
+    for session in list(sessions.values()):
+        await asyncio.to_thread(session.close)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if settings.mode == MODE_LOCAL and args.host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("Local mode has no login, so it only listens on 127.0.0.1.")
+    import uvicorn
+    print(f"Convrse Device Control web {APP_VERSION} · {settings.mode} mode · "
+          f"http://{args.host}:{args.port}/")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", ws_max_size=1 << 20)
+
+
+if __name__ == "__main__":
+    main()

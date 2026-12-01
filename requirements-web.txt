@@ -1,0 +1,4 @@
+# Web console (web/server.py). The desktop app does not need these.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.9
