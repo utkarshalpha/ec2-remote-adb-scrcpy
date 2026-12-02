@@ -202,7 +202,7 @@ export function KeySheet({ onClose, onDone }: { onClose(): void; onDone(text: st
     if (file) form.append("file", file);
     else form.append("text", text);
     try {
-      const response = await fetch("/api/key", { method: "POST", body: form, credentials: "same-origin" });
+      const response = await fetch("api/key", { method: "POST", body: form, credentials: "same-origin" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.ok) {
         setError(body.error || body.detail || "The key was not accepted.");

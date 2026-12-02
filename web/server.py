@@ -39,8 +39,12 @@ import scrcpy_remote as legacy  # noqa: E402
 from mirror import TAG_VIDEO  # noqa: E402
 from session import MODE_GATEWAY, MODE_LOCAL, OperatorSession  # noqa: E402
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.8.0-web"
 COOKIE = "cdc_session"
+AUTH_PASSWORD = "password"
+AUTH_LINK = "link"
+AUTH_NONE = "none"
+LINK_HEADER = "x-cdc-link"
 SESSION_IDLE_SECONDS = 15 * 60
 MAX_APK_BYTES = 1024 * 1024 * 1024        # 1 GB, generous for split bundles
 
@@ -68,9 +72,21 @@ class Settings:
         self.mode = os.environ.get("CDC_WEB_MODE", MODE_LOCAL).strip().lower()
         if self.mode not in (MODE_LOCAL, MODE_GATEWAY):
             raise SystemExit(f"CDC_WEB_MODE must be local or gateway, not {self.mode!r}")
+        # How people get in: "password" (one shared password on a sign-in
+        # page), "link" (a long secret path that only nginx knows, which it
+        # passes on as a header), or "none" (local mode on this computer).
+        default_auth = AUTH_PASSWORD if self.mode == MODE_GATEWAY else AUTH_NONE
+        self.auth = os.environ.get("CDC_WEB_AUTH", default_auth).strip().lower()
+        if self.auth not in (AUTH_PASSWORD, AUTH_LINK, AUTH_NONE):
+            raise SystemExit(f"CDC_WEB_AUTH must be password, link or none, not {self.auth!r}")
+        if self.mode == MODE_GATEWAY and self.auth == AUTH_NONE:
+            raise SystemExit("Gateway mode needs CDC_WEB_AUTH=password or link.")
         self.password = os.environ.get("CDC_WEB_PASSWORD", "")
-        if self.mode == MODE_GATEWAY and len(self.password) < 12:
-            raise SystemExit("Gateway mode needs CDC_WEB_PASSWORD of at least 12 characters.")
+        if self.auth == AUTH_PASSWORD and len(self.password) < 12:
+            raise SystemExit("Password sign-in needs CDC_WEB_PASSWORD of at least 12 characters.")
+        self.link_key = os.environ.get("CDC_WEB_LINK_KEY", "")
+        if self.auth == AUTH_LINK and len(self.link_key) < 32:
+            raise SystemExit("Link access needs CDC_WEB_LINK_KEY of at least 32 characters.")
         self.secret = (os.environ.get("CDC_WEB_SECRET") or secrets.token_hex(32)).encode()
         self.data_dir = Path(os.environ.get("CDC_WEB_DATA") or (conn.app_data_dir() / "web"))
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -90,6 +106,35 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 CLIENT_DIST = HERE / "client" / "dist"
 if (CLIENT_DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=CLIENT_DIST / "assets"), name="assets")
+
+
+class LinkGuard:
+    """With link access, answer only requests nginx forwarded from the secret path.
+
+    nginx proxies /control/<key>/ and adds the key as a header.  Anything that
+    reaches the server without it -- another path, or a direct connection to
+    the port -- gets a plain 404, so the console does not reveal it exists.
+    """
+
+    def __init__(self, inner, key):
+        self.inner, self.key = inner, key.encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            supplied = dict(scope.get("headers") or []).get(LINK_HEADER.encode(), b"")
+            if not hmac.compare_digest(supplied, self.key):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4404})
+                    return
+                await send({"type": "http.response.start", "status": 404,
+                            "headers": [(b"content-type", b"text/plain")]})
+                await send({"type": "http.response.body", "body": b"Not found"})
+                return
+        await self.inner(scope, receive, send)
+
+
+if settings.auth == AUTH_LINK:
+    app.add_middleware(LinkGuard, key=settings.link_key)
 sessions: dict[str, OperatorSession] = {}
 sockets: dict[str, set[WebSocket]] = {}
 last_seen: dict[str, float] = {}
@@ -162,22 +207,37 @@ def _index_html() -> str:
     return page.read_text(encoding="utf-8")
 
 
+def _cookie_options(request: Request) -> dict:
+    # Behind nginx the console lives under a prefix (X-Forwarded-Prefix), so
+    # the cookie is kept to that path and marked secure over HTTPS.
+    https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+    path = request.headers.get("x-forwarded-prefix") or "/"
+    return {"httponly": True, "samesite": "strict", "secure": https, "path": path}
+
+
+def _visitor_name() -> str:
+    if settings.auth == AUTH_LINK:
+        return f"web-{secrets.token_hex(2)}"
+    return getpass.getuser()
+
+
+# Redirects are relative, so they stay under whatever prefix nginx serves.
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     token = request.cookies.get(COOKIE)
-    if settings.mode == MODE_LOCAL and not _unsign(token):
+    if settings.auth != AUTH_PASSWORD and not _unsign(token):
         response = HTMLResponse(_index_html())
-        response.set_cookie(COOKIE, _new_token(getpass.getuser()), httponly=True, samesite="strict")
+        response.set_cookie(COOKIE, _new_token(_visitor_name()), **_cookie_options(request))
         return response
     if not _unsign(token):
-        return RedirectResponse("/login")
+        return RedirectResponse("login")
     return HTMLResponse(_index_html())
 
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page():
-    if settings.mode == MODE_LOCAL:
-        return RedirectResponse("/")
+    if settings.auth != AUTH_PASSWORD:
+        return RedirectResponse("./")
     return HTMLResponse((HERE / "static" / "login.html").read_text(encoding="utf-8"))
 
 
@@ -193,10 +253,9 @@ async def login(request: Request, name: str = Form(...), password: str = Form(..
     name = " ".join(name.split())[:40]
     if not name or not hmac.compare_digest(password.encode(), settings.password.encode()):
         _failed_logins[client] = recent + [time.time()]
-        return RedirectResponse("/login?failed=1", status_code=303)
-    response = RedirectResponse("/", status_code=303)
-    response.set_cookie(COOKIE, _new_token(name), httponly=True, samesite="strict",
-                        secure=request.url.scheme == "https")
+        return RedirectResponse("login?failed=1", status_code=303)
+    response = RedirectResponse("./", status_code=303)
+    response.set_cookie(COOKIE, _new_token(name), **_cookie_options(request))
     return response
 
 
@@ -206,15 +265,17 @@ async def logout(request: Request):
     session = sessions.pop(session_id, None) if session_id else None
     if session is not None:
         await asyncio.to_thread(session.close)
-    response = RedirectResponse("/login" if settings.mode == MODE_GATEWAY else "/", status_code=303)
-    response.delete_cookie(COOKIE)
+    target = "login" if settings.auth == AUTH_PASSWORD else "./"
+    response = RedirectResponse(target, status_code=303)
+    response.delete_cookie(COOKIE, path=_cookie_options(request)["path"])
     return response
 
 
 @app.get("/api/info")
 async def info(request: Request):
     session = _require(request)
-    return {"version": APP_VERSION, "mode": settings.mode, "operator": session.operator,
+    return {"version": APP_VERSION, "mode": settings.mode, "auth": settings.auth,
+            "operator": session.operator,
             "gateway": legacy.SSH_HOST, "adb": legacy.ADB,
             "local_only": sorted(LOCAL_ONLY_OPERATIONS) if settings.mode == MODE_GATEWAY else []}
 

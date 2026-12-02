@@ -372,7 +372,7 @@ export function ToolsPanel({
           <ul className="downloads">
             {downloads.map((file) => (
               <li key={file.id}>
-                <a href={`/api/download/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`} download>
+                <a href={`api/download/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`} download>
                   <Icon name="download" size={14} />
                   <span>{file.name}</span>
                 </a>

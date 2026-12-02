@@ -47,7 +47,7 @@ export class MirrorClient {
     this.counters.dropped = 0;
     this.counters.bytes = 0;
     this.callbacks.onState("starting");
-    const socket = new WebSocket(socketUrl("/ws/mirror"));
+    const socket = new WebSocket(socketUrl("ws/mirror"));
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     socket.onmessage = (message) => {

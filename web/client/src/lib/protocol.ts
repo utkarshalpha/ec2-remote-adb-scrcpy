@@ -31,6 +31,8 @@ export interface CustomSettings {
 
 export interface Snapshot {
   mode: "local" | "gateway";
+  /** How people get in: a shared password, a private link, or nothing (local). */
+  auth?: "password" | "link" | "none";
   operator: string | null;
   remote_port: number | null;
   local_port: number | null;
@@ -139,6 +141,8 @@ export const CONFIRM_OPERATIONS: Partial<Record<OperationName, { title: string; 
 export interface ServerInfo {
   version: string;
   mode: "local" | "gateway";
+  /** How people get in: a shared password, a private link, or nothing (local). */
+  auth?: "password" | "link" | "none";
   operator: string | null;
   gateway: string;
   adb: string;

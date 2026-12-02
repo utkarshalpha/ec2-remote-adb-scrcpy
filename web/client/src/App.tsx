@@ -70,14 +70,14 @@ export default function App() {
       (event) => dispatch({ type: "server", event }),
       (connection) => {
         dispatch({ type: "connection", connection });
-        if (connection === "signed-out") location.assign("/login");
+        if (connection === "signed-out") location.assign("login");
       },
     );
     eventsRef.current = client;
     client.start();
-    fetch("/api/info", { credentials: "same-origin" })
+    fetch("api/info", { credentials: "same-origin" })
       .then((response) => {
-        if (response.status === 401) location.assign("/login");
+        if (response.status === 401) location.assign("login");
         return response.ok ? response.json() : null;
       })
       .then((body) => body && setInfo(body as ServerInfo))
@@ -145,7 +145,7 @@ export default function App() {
     const label = names.length === 1 ? names[0] : `${names.length} files`;
     setUpload({ name: label, percent: 0 });
     const request = new XMLHttpRequest();
-    request.open("POST", "/api/apk");
+    request.open("POST", "api/apk");
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) setUpload({ name: label, percent: Math.round((event.loaded / event.total) * 100) });
     };
@@ -207,7 +207,7 @@ export default function App() {
       <div className="topbar">
         <header className="toolbar glass" role="toolbar" aria-label="Device Control">
           <div className="tb-group tb-title">
-            <img src="/static/convrse-logo.png" alt="Convrse" className="logo" />
+            <img src="static/convrse-logo.png" alt="Convrse" className="logo" />
             <h1 title={snapshot?.identity?.details ?? undefined}>{title}</h1>
             <span title={route || undefined}>
               <StatusPill text={state.tunnel.text} tone={state.tunnel.tone} busy={connecting} />
@@ -322,8 +322,8 @@ export default function App() {
             >
               <Icon name="inspector" size={16} />
             </button>
-            {mode === "gateway" && (
-              <form method="post" action="/logout" className="signout">
+            {info?.auth === "password" && (
+              <form method="post" action="logout" className="signout">
                 <span className="operator" title="Signed in">
                   {info?.operator ?? snapshot?.operator}
                 </span>

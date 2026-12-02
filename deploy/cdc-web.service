@@ -1,0 +1,26 @@
+[Unit]
+Description=Convrse Device Control web console
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Same account as the gateway ADB server on 5038, so adb is the same binary
+# (/home/ubuntu/bin/adb) and, should that server ever restart, it comes back
+# with the key the tablets trust.
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/cdc-web/current
+EnvironmentFile=/etc/cdc-web/cdc-web.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/home/ubuntu/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/cdc-web/venv/bin/python web/server.py --host 127.0.0.1 --port 8765
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target

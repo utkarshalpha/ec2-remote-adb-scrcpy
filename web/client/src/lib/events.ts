@@ -3,8 +3,10 @@ import type { Command, ServerEvent } from "./protocol";
 export type Connection = "connecting" | "open" | "closed" | "signed-out";
 
 export function socketUrl(path: string): string {
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${location.host}${path}`;
+  // Relative to the page, so it keeps whatever prefix the console is served under.
+  const url = new URL(path, location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString();
 }
 
 /**
@@ -42,7 +44,7 @@ export class EventsClient {
 
   private open() {
     this.onConnection("connecting");
-    const socket = new WebSocket(socketUrl("/ws/events"));
+    const socket = new WebSocket(socketUrl("ws/events"));
     this.socket = socket;
     socket.onopen = () => {
       this.attempt = 0;

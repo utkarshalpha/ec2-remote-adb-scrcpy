@@ -10,3 +10,7 @@
 *.png binary
 *.ico binary
 *.icns binary
+# Scripts and configs installed on the Linux server keep LF endings.
+*.sh text eol=lf
+deploy/*.service text eol=lf
+deploy/*.conf text eol=lf
