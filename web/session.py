@@ -422,9 +422,32 @@ class OperatorSession:
                     self.ssh_proc = None
             self.push_state()
 
+    def _target_state(self, target):
+        rc, out, _elapsed = legacy.adb_command("devices", timeout=15, telemetry=False)
+        for line in out.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == target:
+                return parts[1]
+        return None
+
     def _connect_adb(self, target):
         rc, out, _elapsed = legacy.adb_command("connect", target, timeout=40)
-        if rc != 0 or not any(word in out.lower() for word in ("connected", "already")):
+        answered = rc == 0 and any(word in out.lower() for word in ("connected", "already"))
+        if not answered:
+            # Through the CDM relay the handshake can outlast adb connect's own
+            # 10 s limit: adb reports "failed to connect" and the device turns
+            # up a second later.  Give it that time before calling it a failure.
+            for _ in range(20):
+                state = self._target_state(target)
+                if state == "device":
+                    answered = True
+                    break
+                if state == "unauthorized":
+                    raise RuntimeError(
+                        "The device has not accepted this server's ADB key. "
+                        "For a tablet, use CDM wireless pairing first.")
+                time.sleep(1)
+        if not answered:
             raise RuntimeError(
                 "No device answered on that port. The lease may have expired — "
                 "open a fresh tunnel on the CDM website and use the port it shows now.")

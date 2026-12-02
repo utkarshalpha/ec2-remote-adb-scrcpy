@@ -121,8 +121,66 @@ class GatewayReachTests(unittest.TestCase):
         self.assertNotEqual(session.host.serial, "127.0.0.1:17001")
 
 
+class SlowRelayTests(unittest.TestCase):
+    """Through the CDM relay, adb connect gives up at 10 s just before the
+    device arrives; the console must wait for it rather than fail."""
+
+    def setUp(self):
+        patcher = mock.patch.object(web_session, "TARGETS", web_session.TargetRegistry())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _session(self):
+        with mock.patch.object(web_session, "DeviceHost"):
+            session = web_session.OperatorSession(
+                "slow", "op", web_session.MODE_GATEWAY, emit=mock.Mock(),
+                loop=mock.Mock(), data_dir=Path(os.devnull).parent)
+        session.emit = mock.Mock()
+        session.status = mock.Mock()
+        return session
+
+    def _adb(self, device_lists):
+        lists = iter(device_lists)
+
+        def fake(*args, **kwargs):
+            if args[0] == "connect":
+                return 0, "failed to connect to 127.0.0.1:17000", 10.0
+            return 0, "List of devices attached\n" + next(lists, device_lists[-1]), 0.1
+        return fake
+
+    def test_a_device_that_arrives_after_adb_gives_up_is_used(self):
+        session = self._session()
+        arriving = ["", "127.0.0.1:17000\tdevice"]
+        with mock.patch.object(web_session.legacy, "adb_command", side_effect=self._adb(arriving)), \
+                mock.patch.object(web_session.time, "sleep"), \
+                mock.patch.object(session, "refresh_devices",
+                                  side_effect=lambda **k: setattr(session.host, "serial", "127.0.0.1:17000")):
+            session._connect_adb("127.0.0.1:17000")
+        self.assertEqual(session.target, "127.0.0.1:17000")
+
+    def test_a_device_that_never_arrives_fails(self):
+        session = self._session()
+        with mock.patch.object(web_session.legacy, "adb_command", side_effect=self._adb([""])), \
+                mock.patch.object(web_session.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                session._connect_adb("127.0.0.1:17000")
+
+    def test_an_unauthorized_device_says_why(self):
+        session = self._session()
+        with mock.patch.object(web_session.legacy, "adb_command",
+                               side_effect=self._adb(["127.0.0.1:17000\tunauthorized"])), \
+                mock.patch.object(web_session.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "ADB key"):
+                session._connect_adb("127.0.0.1:17000")
+
+
 class SharedDeviceTests(unittest.TestCase):
     """Two operators on one box: the first to leave must not drop the other."""
+
+    def setUp(self):
+        patcher = mock.patch.object(web_session, "TARGETS", web_session.TargetRegistry())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _session(self, session_id):
         with mock.patch.object(web_session, "DeviceHost"):
