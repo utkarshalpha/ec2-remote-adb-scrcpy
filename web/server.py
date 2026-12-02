@@ -272,10 +272,13 @@ async def _safe_send(socket, text):
 
 
 # ----------------------------------------------------------------- pages --
+NOT_BUILT = ("<!doctype html><title>Device Control</title><p>The browser app has not been "
+             "built yet. Run <code>npm ci &amp;&amp; npm run build</code> in web/client.</p>")
+
+
 def _index_html() -> str:
     built = CLIENT_DIST / "index.html"
-    page = built if built.is_file() else HERE / "static" / "index.html"
-    return page.read_text(encoding="utf-8")
+    return built.read_text(encoding="utf-8") if built.is_file() else NOT_BUILT
 
 
 def _cookie_options(request: Request) -> dict:

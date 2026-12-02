@@ -1,9 +1,17 @@
-# EC2 Remote ADB & scrcpy
+# Convrse Device Control
 
-**Convrse Device Control (CDC)** is a native PySide6/Qt operations console for
-Android devices reached through an EC2/SSH tunnel. It combines remote ADB,
-low-latency scrcpy mirroring, media-box control, app recovery, rooted display
-protection, and production diagnostics.
+**Convrse Device Control (CDC)** is an operations console for the Android
+media boxes and tablets Convrse runs at client sites, reached through tunnels
+on the CDM gateway (cdm.convrse.ai). It combines remote ADB, low-latency
+scrcpy mirroring, media-box control, app recovery, rooted display protection,
+and production diagnostics.
+
+It comes in two forms that share the same device operations:
+
+- **Desktop app** (Windows and Apple Silicon macOS), a native PySide6/Qt
+  application. Described in the rest of this file.
+- **Web console**, the same console in a browser on any device, served from
+  the CDM gateway. See [docs/WEB-CONSOLE.md](docs/WEB-CONSOLE.md).
 
 ## Interface
 
@@ -101,7 +109,11 @@ Session ZIPs are saved under `Documents\CDC Sessions`.
 
 ## Repository layout
 
-- Current Windows and Apple Silicon sources stay at the repository root.
+- Desktop sources (Windows and Apple Silicon) stay at the repository root;
+  `cdc_guard_ops.py`, `cdc_stream.py`, `cdc_usage.py` and `scrcpy_remote.py`
+  hold the device operations both forms use.
+- `web/` is the web console: the server (`web/*.py`) and the browser app
+  (`web/client`). `deploy/` installs it on the gateway.
 - Automated tests are under `tests`; operational references are under `docs`.
 - Historical executables are preserved locally under `versions` and excluded
   from Git so the source repository remains small.
@@ -120,39 +132,14 @@ Session ZIPs are saved under `Documents\CDC Sessions`.
 
 ## Build
 
-V2.3 is a self-contained, versioned build. Before packaging, create a
-`scrcpy-runtime` directory at the project root and place the complete Windows
-scrcpy distribution in it. At minimum it must contain:
+Before packaging, create a `scrcpy-runtime` directory at the project root and
+place one complete Windows scrcpy distribution in it (`scrcpy.exe`,
+`scrcpy-server`, `adb.exe` and every DLL shipped with that release). Keep all
+of it from the same release; mixing versions can make startup or audio/video
+negotiation fail.
 
-```text
-scrcpy-runtime/
-  scrcpy.exe
-  scrcpy-server
-  adb.exe
-  AdbWinApi.dll
-  AdbWinUsbApi.dll
-  ...all DLLs shipped with that scrcpy distribution
-```
-
-Keep `scrcpy.exe`, `scrcpy-server`, and the native DLLs from the same release;
-mixing versions can make startup or audio/video negotiation fail. The V2.3
-build must use one complete, matching scrcpy release.
-
-Run the versioned build script:
-
-```powershell
-.\build-v2.3.bat
-```
-
-The script validates the runtime, installs dependencies, runs the automated
-tests, and writes:
-
-```text
-versions\windows\v2.3\Convrse-Device-Control-V2.3.exe
-```
-
-V2.3 uses its own spec, work directory, output directory, executable name, and
-Windows version metadata. It does not overwrite the V2.2 executable or build.
+The release build, installer and versioning are described in
+[docs/RELEASE.md](docs/RELEASE.md).
 
 In a frozen one-file build, CDC resolves tools in this order:
 
@@ -172,8 +159,8 @@ interface is `cdc_v2.py`.
 
 ## Apple Silicon macOS edition
 
-The separate macOS 2.4 package preserves Windows V2.3 and targets M-series Macs
-only. It bundles the verified official scrcpy 4.1 Apple Silicon runtime, ADB,
+The macOS package is built separately from the Windows one and targets
+M-series Macs only. It bundles the verified official scrcpy 4.1 Apple Silicon runtime, ADB,
 audio support, CDC profiles, SSH handling, diagnostics, and Display Guard.
 End users open the DMG, drag **Convrse Device Control** to Applications, and
 double-click it; Python, Homebrew, and Terminal are not required.

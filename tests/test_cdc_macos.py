@@ -48,8 +48,8 @@ class MacStreamCommandTests(unittest.TestCase):
         self.assertNotIn("--window-y", command)
         self.assertNotIn("4000", command)
 
-    def test_mac_package_files_do_not_replace_windows_v23(self):
-        self.assertTrue((PROJECT_ROOT / "scrcpy-remote-v2.3.spec").is_file())
+    def test_mac_package_files_do_not_replace_the_windows_build(self):
+        self.assertTrue((PROJECT_ROOT / "convrse-device-control.spec").is_file())
         self.assertTrue((PROJECT_ROOT / "scrcpy-remote-macos-arm64.spec").is_file())
         self.assertTrue((PROJECT_ROOT / "build-macos-arm64.sh").is_file())
 
