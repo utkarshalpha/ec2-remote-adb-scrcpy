@@ -96,6 +96,35 @@ class LeaseRegistry:
 LEASES = LeaseRegistry()
 
 
+class TargetRegistry:
+    """Which sessions use each ADB address on the shared gateway server.
+
+    `adb disconnect` drops the device for every client of that server, so a
+    session only disconnects the address when it is the last one using it.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._users: dict[str, set[str]] = {}
+
+    def add(self, target, session_id):
+        with self._lock:
+            self._users.setdefault(target, set()).add(session_id)
+
+    def release(self, target, session_id) -> bool:
+        """Forget this session's use; True when nobody else is using the address."""
+        with self._lock:
+            users = self._users.get(target, set())
+            users.discard(session_id)
+            if users:
+                return False
+            self._users.pop(target, None)
+            return True
+
+
+TARGETS = TargetRegistry()
+
+
 def read_device_identity(serial):
     """Ask the device who it is -- the same reads the desktop app makes."""
     props = {}
@@ -400,6 +429,8 @@ class OperatorSession:
                 "No device answered on that port. The lease may have expired — "
                 "open a fresh tunnel on the CDM website and use the port it shows now.")
         self.target = target
+        if self.mode == MODE_GATEWAY:
+            TARGETS.add(target, self.id)
         for _ in range(40):
             self.refresh_devices(preferred=target)
             if self.serial:
@@ -424,8 +455,11 @@ class OperatorSession:
             self._drop_device()
             # Disconnect while the forward is still up, so the shared gateway
             # server is left tidy, then close the forward.
-            if target:
+            last_user = TARGETS.release(target, self.id) if target else False
+            if target and (self.mode != MODE_GATEWAY or last_user):
                 legacy.adb_command("disconnect", target, timeout=20)
+            elif target:
+                self.log(f"[ADB] {target} stays connected; another session is using it.")
             if self.gateway_route:
                 self._leave_gateway_mode()
             elif self.ssh_proc is not None:

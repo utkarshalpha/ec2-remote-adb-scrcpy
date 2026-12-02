@@ -121,5 +121,38 @@ class GatewayReachTests(unittest.TestCase):
         self.assertNotEqual(session.host.serial, "127.0.0.1:17001")
 
 
+class SharedDeviceTests(unittest.TestCase):
+    """Two operators on one box: the first to leave must not drop the other."""
+
+    def _session(self, session_id):
+        with mock.patch.object(web_session, "DeviceHost"):
+            session = web_session.OperatorSession(
+                session_id, "op", web_session.MODE_GATEWAY, emit=mock.Mock(),
+                loop=mock.Mock(), data_dir=Path(os.devnull).parent)
+        session.emit = mock.Mock()
+        session.push_state = mock.Mock()
+        session.stop_mirror_sync = mock.Mock()
+        return session
+
+    def _connected(self, session_id):
+        session = self._session(session_id)
+        with mock.patch.object(session, "refresh_devices"), \
+                mock.patch.object(web_session.legacy, "adb_command",
+                                  return_value=(0, "connected to 127.0.0.1:17000", 0)):
+            session.host.serial = "127.0.0.1:17000"
+            session._connect_adb("127.0.0.1:17000")
+        return session
+
+    def test_only_the_last_session_disconnects_the_device(self):
+        first, second = self._connected("a"), self._connected("b")
+        with mock.patch.object(web_session.legacy, "adb_command",
+                               return_value=(0, "", 0)) as adb:
+            first.disconnect()
+            self.assertNotIn(mock.call("disconnect", "127.0.0.1:17000", timeout=20),
+                             adb.call_args_list)
+            second.disconnect()
+            adb.assert_any_call("disconnect", "127.0.0.1:17000", timeout=20)
+
+
 if __name__ == "__main__":
     unittest.main()
