@@ -31,7 +31,13 @@ tar -xzf "$PACKAGE" -C "$release"
 [ -f "$release/web/client/dist/index.html" ] || { echo "Package has no built client." >&2; exit 1; }
 
 echo "==> Python environment"
-[ -x "$BASE/venv/bin/python" ] || python3 -m venv "$BASE/venv"
+if ! python3 -c "import ensurepip" 2>/dev/null; then
+    apt-get install -y -qq python3-venv >/dev/null
+fi
+if [ ! -x "$BASE/venv/bin/pip" ]; then
+    rm -rf "$BASE/venv"
+    python3 -m venv "$BASE/venv"
+fi
 "$BASE/venv/bin/pip" install --quiet --upgrade pip
 "$BASE/venv/bin/pip" install --quiet -r "$release/requirements-web.txt"
 
