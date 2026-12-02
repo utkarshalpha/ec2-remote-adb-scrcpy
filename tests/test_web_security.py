@@ -1,0 +1,125 @@
+"""Attacks the web console must refuse: stale or revoked cookies, other sites'
+sockets and frames, and reaching past the operator's own tunnel."""
+
+import os
+from pathlib import Path
+import sys
+import time
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+for path in (str(ROOT), str(WEB)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from test_web_link_access import TestClient, load_server  # noqa: E402
+
+import session as web_session  # noqa: E402
+
+PASSWORD = "test-pass-1234"
+NGINX = {"X-Forwarded-Prefix": "/", "X-Forwarded-Proto": "https", "X-Real-IP": "203.0.113.9"}
+
+
+@unittest.skipIf(TestClient is None, "fastapi is not installed")
+class SessionCookieTests(unittest.TestCase):
+    def setUp(self):
+        self.server = load_server(CDC_WEB_MODE="gateway", CDC_WEB_AUTH="password",
+                                  CDC_WEB_PASSWORD=PASSWORD, CDC_WEB_SECRET="s" * 64)
+        self.client = TestClient(self.server.app, base_url="https://testserver")
+
+    def tearDown(self):
+        sys.modules.pop("server", None)
+
+    def _sign_in(self):
+        response = self.client.post("/login", data={"name": "Operator", "password": PASSWORD},
+                                    headers=NGINX, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertIn("Max-Age=43200", response.headers["set-cookie"])
+        return response.cookies.get("cdc_session")
+
+    def _info(self, token):
+        return self.client.get("/api/info", headers={**NGINX, "Cookie": f"cdc_session={token}"})
+
+    def test_a_fresh_cookie_works(self):
+        self.assertEqual(self._info(self._sign_in()).status_code, 200)
+
+    def test_an_expired_cookie_is_refused(self):
+        token = self._sign_in()
+        later = time.time() + self.server.SESSION_MAX_AGE + 5
+        with mock.patch.object(self.server.time, "time", return_value=later):
+            self.assertEqual(self._info(token).status_code, 401)
+
+    def test_signing_out_revokes_the_cookie(self):
+        token = self._sign_in()
+        self.client.post("/logout", headers={**NGINX, "Cookie": f"cdc_session={token}"},
+                         follow_redirects=False)
+        self.assertEqual(self._info(token).status_code, 401)
+
+    def test_a_forged_cookie_is_refused(self):
+        forged = f"abcd:{int(time.time())}:Mallory.{'0' * 64}"
+        self.assertEqual(self._info(forged).status_code, 401)
+
+    def test_changing_the_password_signs_everyone_out(self):
+        token = self._sign_in()
+        changed = load_server(CDC_WEB_MODE="gateway", CDC_WEB_AUTH="password",
+                              CDC_WEB_PASSWORD="another-pass-5678", CDC_WEB_SECRET="s" * 64)
+        client = TestClient(changed.app, base_url="https://testserver")
+        response = client.get("/api/info", headers={**NGINX, "Cookie": f"cdc_session={token}"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_pages_cannot_be_framed_or_cached(self):
+        response = self.client.get("/login", headers=NGINX)
+        self.assertEqual(response.headers["x-frame-options"], "DENY")
+        self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
+        self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_another_sites_socket_is_refused(self):
+        token = self._sign_in()
+        headers = {**NGINX, "Cookie": f"cdc_session={token}", "Origin": "https://evil.example"}
+        with self.assertRaises(Exception):
+            with self.client.websocket_connect("/ws/events", headers=headers) as socket:
+                socket.receive_text()
+
+    def test_the_consoles_own_socket_is_accepted(self):
+        token = self._sign_in()
+        headers = {**NGINX, "Cookie": f"cdc_session={token}", "Origin": "https://testserver"}
+        with self.client.websocket_connect("/ws/events", headers=headers) as socket:
+            self.assertIn('"type": "state"', socket.receive_text())
+
+
+class GatewayReachTests(unittest.TestCase):
+    def _session(self):
+        with mock.patch.object(web_session, "DeviceHost"):
+            session = web_session.OperatorSession(
+                "s1", "op", web_session.MODE_GATEWAY, emit=mock.Mock(),
+                loop=mock.Mock(), data_dir=Path(os.devnull).parent)
+        session.emit = mock.Mock()
+        return session
+
+    def test_only_tunnel_ports_can_be_connected(self):
+        session = self._session()
+        with mock.patch.object(session, "_connect_adb") as connect:
+            for port in ("4000", "5038", "22", "8765"):
+                session.connect(port)
+            connect.assert_not_called()
+        self.assertIsNone(session.remote_port)
+
+    def test_a_tunnel_port_is_accepted(self):
+        session = self._session()
+        with mock.patch.object(session, "_connect_adb") as connect, \
+                mock.patch.object(session, "push_state"):
+            session.connect("17000")
+        connect.assert_called_once_with("127.0.0.1:17000")
+
+    def test_another_operators_device_cannot_be_selected(self):
+        session = self._session()
+        session.devices = [{"address": "127.0.0.1:17000", "label": "SN1"}]
+        session.select_device("127.0.0.1:17001")
+        self.assertNotEqual(session.host.serial, "127.0.0.1:17001")
+
+
+if __name__ == "__main__":
+    unittest.main()

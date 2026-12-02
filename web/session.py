@@ -43,6 +43,13 @@ from host import DeviceHost  # noqa: E402
 
 MODE_LOCAL = "local"
 MODE_GATEWAY = "gateway"
+
+
+def _tunnel_port_range():
+    """Ports the CDM website leases for device tunnels (CDC_WEB_TUNNEL_PORTS)."""
+    text = os.environ.get("CDC_WEB_TUNNEL_PORTS", "17000-18999")
+    low, _, high = text.partition("-")
+    return int(low), int(high or low)
 USAGE_INTERVAL_SECONDS = 2.0
 
 # Same candidates the desktop reads for the project shown beside the serial.
@@ -251,6 +258,15 @@ class OperatorSession:
                 self.emit("toast", {"level": "warning",
                                     "text": "Enter the ADB port the CDM website shows, for example 17002."})
                 return
+            if self.mode == MODE_GATEWAY:
+                # On the gateway only leased tunnel ports are devices; anything
+                # else on 127.0.0.1 (the CDM site, adb itself) is off limits.
+                low, high = _tunnel_port_range()
+                if not low <= remote <= high:
+                    self.emit("toast", {"level": "warning",
+                                        "text": f"Use the tunnel port the CDM website shows "
+                                                f"({low}–{high}), for example 17000."})
+                    return
             self.remote_port = remote
             self.emit("tunnel", {"text": "Connecting…", "tone": "pending"})
             try:
@@ -457,6 +473,10 @@ class OperatorSession:
     def select_device(self, address):
         with self.lock:
             if address == self.serial:
+                return
+            # Only the device behind this operator's own tunnel can be chosen;
+            # the gateway's ADB server also lists everyone else's.
+            if address is not None and address not in {d["address"] for d in self.devices}:
                 return
             self.stop_mirror_sync()
             self._release_lease()

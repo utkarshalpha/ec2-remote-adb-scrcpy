@@ -21,6 +21,7 @@ from pathlib import Path
 import secrets
 import sys
 import time
+from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -133,6 +134,40 @@ class LinkGuard:
         await self.inner(scope, receive, send)
 
 
+class SecurityHeaders:
+    """Headers that keep the console out of frames and its pages out of caches."""
+
+    HEADERS = [
+        (b"x-frame-options", b"DENY"),
+        (b"content-security-policy",
+         b"frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"),
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"no-referrer"),
+        (b"cross-origin-opener-policy", b"same-origin"),
+    ]
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.inner(scope, receive, send)
+            return
+        cacheable = scope.get("path", "").startswith(("/assets/", "/static/"))
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                headers += self.HEADERS
+                if not cacheable:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.inner(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeaders)
 if settings.auth == AUTH_LINK:
     app.add_middleware(LinkGuard, key=settings.link_key)
 sessions: dict[str, OperatorSession] = {}
@@ -141,25 +176,50 @@ last_seen: dict[str, float] = {}
 
 
 # ------------------------------------------------------------------ auth --
+# A session cookie is "<id>:<issued>:<operator>.<mac>".  It expires after
+# SESSION_MAX_AGE, a signed-out id is refused until it would have expired, and
+# the signing key includes the password, so changing the password signs
+# everyone out.
+SESSION_MAX_AGE = 12 * 3600
+_SIGNING_KEY = hmac.new(settings.secret, b"cdc-session|" + settings.password.encode(),
+                        hashlib.sha256).digest()
+_revoked: dict[str, float] = {}             # session id -> when its cookie expires anyway
+
+
+def _mac(value: str) -> str:
+    return hmac.new(_SIGNING_KEY, value.encode(), hashlib.sha256).hexdigest()
+
+
 def _sign(value: str) -> str:
-    mac = hmac.new(settings.secret, value.encode(), hashlib.sha256).hexdigest()[:32]
-    return f"{value}.{mac}"
+    return f"{value}.{_mac(value)}"
 
 
 def _unsign(token: str | None) -> str | None:
     if not token or "." not in token:
         return None
     value, mac = token.rsplit(".", 1)
-    expected = hmac.new(settings.secret, value.encode(), hashlib.sha256).hexdigest()[:32]
-    return value if hmac.compare_digest(mac, expected) else None
+    return value if hmac.compare_digest(mac, _mac(value)) else None
 
 
 def _operator_from(token):
     value = _unsign(token)
     if not value:
         return None, None
-    session_id, _, operator = value.partition(":")
+    session_id, _, rest = value.partition(":")
+    issued, _, operator = rest.partition(":")
+    if not issued.isdigit():
+        return None, None
+    age = time.time() - int(issued)
+    if age > SESSION_MAX_AGE or age < -60 or session_id in _revoked:
+        return None, None
     return session_id, operator or None
+
+
+def _revoke(session_id):
+    now = time.time()
+    for stale in [sid for sid, until in _revoked.items() if until < now]:
+        _revoked.pop(stale, None)
+    _revoked[session_id] = now + SESSION_MAX_AGE
 
 
 def _session_for(token, create_loop=None):
@@ -177,7 +237,18 @@ def _session_for(token, create_loop=None):
 
 
 def _new_token(operator):
-    return _sign(f"{secrets.token_hex(16)}:{operator}")
+    return _sign(f"{secrets.token_hex(16)}:{int(time.time())}:{operator}")
+
+
+def _same_origin(socket: WebSocket) -> bool:
+    """Refuse sockets opened by another site's page (cross-site WebSocket hijacking).
+
+    Browsers always send Origin on a WebSocket; it must name this host.
+    """
+    origin = socket.headers.get("origin")
+    if origin is None:
+        return True
+    return urlparse(origin).netloc.lower() == (socket.headers.get("host") or "").lower()
 
 
 def _require(request: Request) -> OperatorSession:
@@ -212,7 +283,8 @@ def _cookie_options(request: Request) -> dict:
     # the cookie is kept to that path and marked secure over HTTPS.
     https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
     path = request.headers.get("x-forwarded-prefix") or "/"
-    return {"httponly": True, "samesite": "strict", "secure": https, "path": path}
+    return {"httponly": True, "samesite": "strict", "secure": https, "path": path,
+            "max_age": SESSION_MAX_AGE}
 
 
 def _visitor_name() -> str:
@@ -255,7 +327,10 @@ async def login(request: Request, name: str = Form(...), password: str = Form(..
     name = " ".join(name.split())[:40]
     if not name or not hmac.compare_digest(password.encode(), settings.password.encode()):
         _failed_logins[client] = recent + [time.time()]
+        print(f"[auth] failed sign-in from {client}", flush=True)
+        await asyncio.sleep(1)                  # slows down guessing
         return RedirectResponse("login?failed=1", status_code=303)
+    print(f"[auth] {name} signed in from {client}", flush=True)
     response = RedirectResponse("./", status_code=303)
     response.set_cookie(COOKIE, _new_token(name), **_cookie_options(request))
     return response
@@ -264,6 +339,8 @@ async def login(request: Request, name: str = Form(...), password: str = Form(..
 @app.post("/logout")
 async def logout(request: Request):
     session_id, _ = _operator_from(request.cookies.get(COOKIE))
+    if session_id:
+        _revoke(session_id)
     session = sessions.pop(session_id, None) if session_id else None
     if session is not None:
         await asyncio.to_thread(session.close)
@@ -337,6 +414,9 @@ async def download(request: Request, download_id: str, name: str):
 # --------------------------------------------------------------- events --
 @app.websocket("/ws/events")
 async def events(socket: WebSocket):
+    if not _same_origin(socket):
+        await socket.close(code=4403)
+        return
     session = _session_for(socket.cookies.get(COOKIE), asyncio.get_running_loop())
     if session is None:
         await socket.close(code=4401)
@@ -411,6 +491,9 @@ async def _handle(session: OperatorSession, message: dict):
 # --------------------------------------------------------------- mirror --
 @app.websocket("/ws/mirror")
 async def mirror(socket: WebSocket):
+    if not _same_origin(socket):
+        await socket.close(code=4403)
+        return
     session = _session_for(socket.cookies.get(COOKIE), asyncio.get_running_loop())
     if session is None:
         await socket.close(code=4401)
