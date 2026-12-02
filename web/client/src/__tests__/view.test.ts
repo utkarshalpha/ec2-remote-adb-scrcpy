@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { Snapshot } from "../lib/protocol";
 import {
   deviceTitle,
-  formatReading,
   markScreenHintSeen,
   mirrorToggle,
   presetShortName,
   screenHintSeen,
   sessionCountdown,
-  StreamMeter,
 } from "../lib/view";
 
 const base = {
@@ -48,25 +46,6 @@ describe("sessionCountdown", () => {
     expect(sessionCountdown("Diagnostic session · 29:12")).toBe("29:12");
     expect(sessionCountdown("No diagnostic session")).toBeNull();
     expect(sessionCountdown("Saving diagnostic session…")).toBeNull();
-  });
-});
-
-describe("StreamMeter", () => {
-  it("turns running counters into per-second rates", () => {
-    const meter = new StreamMeter();
-    expect(meter.sample({ frames: 0, dropped: 0, bytes: 0 }, 0)).toBeNull();
-    const reading = meter.sample({ frames: 60, dropped: 3, bytes: 1_000_000 }, 2000);
-    expect(reading).toEqual({ fps: 30, mbps: 4, dropped: 3 });
-    expect(formatReading(1920, 1080, reading)).toBe("1920×1080 · 30 fps · 4.0 Mbps · 3 dropped");
-  });
-  it("starts over when the mirror restarts and its counters reset", () => {
-    const meter = new StreamMeter();
-    meter.sample({ frames: 100, dropped: 0, bytes: 5000 }, 0);
-    expect(meter.sample({ frames: 5, dropped: 0, bytes: 100 }, 1000)).toBeNull();
-    expect(meter.sample({ frames: 35, dropped: 0, bytes: 100 }, 2000)).toMatchObject({ fps: 30 });
-  });
-  it("shows only the size before the first reading", () => {
-    expect(formatReading(1280, 720, null)).toBe("1280×720");
   });
 });
 

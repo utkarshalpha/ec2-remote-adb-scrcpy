@@ -378,14 +378,6 @@ input[type="file"] { padding: 3px; font-size: 12px; }
 /* the view's one prominent action while the device is idle */
 .capsule.prominent { background: var(--accent); border-color: transparent; color: var(--on-accent); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
 .capsule.prominent:hover:not(:disabled) { background: var(--accent-hover); }
-/* clear glass over the picture, with its own dimming layer */
-.stream-readout {
-  position: absolute; right: 20px; bottom: 20px; z-index: 1; pointer-events: none;
-  padding: 3px 10px; border-radius: 999px;
-  font: 500 var(--t-sub) var(--font); font-variant-numeric: tabular-nums; color: #FFFFFF;
-  background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.16);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4);
-}
 .screen-hint {
   display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
   padding: 2px 4px 2px 12px; border-radius: 999px;
@@ -741,7 +733,7 @@ input.switch:checked::after { transform: translateX(16px); }
   .glass, .inspector.glass, .sheet.glass, .popover.glass, .toast {
     background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  .capsule:not(.prominent), .stream-readout { background: #2A2C32; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .capsule:not(.prominent) { background: #2A2C32; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .blob { opacity: 0.3; }
 }
 @media (prefers-contrast: more) {
@@ -750,7 +742,6 @@ input.switch:checked::after { transform: translateX(16px); }
     background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   button { border-color: var(--stroke); }
-  .stream-readout { background: #000000; border-color: #FFFFFF; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .preset-control { box-shadow: inset 0 0 0 1px var(--stroke); }
   .icon-button, .tb-button { border-color: var(--stroke); }
 }

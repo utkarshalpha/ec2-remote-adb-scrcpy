@@ -3,7 +3,6 @@ import { socketUrl } from "./events";
 import { concatBytes, FrameError, parseFrame } from "./frames";
 import { codecStringFromConfig } from "./h264";
 import type { ControlMessage } from "./protocol";
-import type { MirrorCounters } from "./view";
 
 // More frames than this waiting in the decoder means the browser is behind:
 // drop until the next key frame rather than show old video late.
@@ -29,8 +28,6 @@ export class MirrorClient {
   private needKeyFrame = true;
   private context: CanvasRenderingContext2D | null;
   readonly audio = new OpusPlayer();
-  /** Running totals for the stream readout; reset on every start. */
-  readonly counters: MirrorCounters = { frames: 0, dropped: 0, bytes: 0 };
   width = 0;
   height = 0;
 
@@ -43,9 +40,6 @@ export class MirrorClient {
 
   start() {
     this.stop();
-    this.counters.frames = 0;
-    this.counters.dropped = 0;
-    this.counters.bytes = 0;
     this.callbacks.onState("starting");
     const socket = new WebSocket(socketUrl("ws/mirror"));
     socket.binaryType = "arraybuffer";
@@ -155,16 +149,13 @@ export class MirrorClient {
   }
 
   private decode(key: boolean, pts: number, data: Uint8Array) {
-    this.counters.bytes += data.length;
     const decoder = this.decoder;
     if (!decoder || decoder.state !== "configured") return;
     if (decoder.decodeQueueSize > MAX_DECODE_QUEUE && !key) {
-      this.counters.dropped += 1;
       this.requestKeyFrame();
       return;
     }
     if (this.needKeyFrame && !key) {
-      this.counters.dropped += 1;
       return;
     }
     const payload = key && this.config ? concatBytes(this.config, data) : data;
@@ -202,7 +193,6 @@ export class MirrorClient {
         this.canvas.height = frame.displayHeight;
       }
       context.drawImage(frame, 0, 0);
-      this.counters.frames += 1;
     }
     frame.close();
   }

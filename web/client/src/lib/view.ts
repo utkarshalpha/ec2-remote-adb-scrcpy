@@ -29,59 +29,6 @@ export function sessionCountdown(status: string): string | null {
   return match ? match[1] : null;
 }
 
-// ------------------------------------------------------------ stream meter --
-export interface MirrorCounters {
-  /** frames painted on the canvas */
-  frames: number;
-  /** video packets skipped (decoder behind, or waiting for a key frame) */
-  dropped: number;
-  /** video payload bytes received */
-  bytes: number;
-}
-
-export interface StreamReading {
-  fps: number;
-  mbps: number;
-  dropped: number;
-}
-
-/**
- * Turns the mirror's running counters into per-second rates. Each call to
- * ``sample`` compares with the previous one; the first call returns null.
- */
-export class StreamMeter {
-  private last: { at: number; counters: MirrorCounters } | null = null;
-
-  sample(counters: MirrorCounters, at: number): StreamReading | null {
-    const previous = this.last;
-    this.last = { at, counters: { ...counters } };
-    if (!previous) return null;
-    const seconds = (at - previous.at) / 1000;
-    if (seconds <= 0) return null;
-    // A restarted mirror resets its counters; treat that as a fresh start.
-    if (counters.frames < previous.counters.frames || counters.bytes < previous.counters.bytes) return null;
-    return {
-      fps: (counters.frames - previous.counters.frames) / seconds,
-      mbps: ((counters.bytes - previous.counters.bytes) * 8) / seconds / 1_000_000,
-      dropped: Math.max(0, counters.dropped - previous.counters.dropped),
-    };
-  }
-
-  reset() {
-    this.last = null;
-  }
-}
-
-export function formatReading(width: number, height: number, reading: StreamReading | null): string {
-  const parts = [width > 0 && height > 0 ? `${width}×${height}` : null];
-  if (reading) {
-    parts.push(`${Math.round(reading.fps)} fps`);
-    parts.push(`${reading.mbps < 10 ? reading.mbps.toFixed(1) : Math.round(reading.mbps)} Mbps`);
-    if (reading.dropped > 0) parts.push(`${reading.dropped} dropped`);
-  }
-  return parts.filter(Boolean).join(" · ");
-}
-
 // -------------------------------------------------------------- screen hint --
 const HINT_KEY = "cdc.screenHintSeen";
 

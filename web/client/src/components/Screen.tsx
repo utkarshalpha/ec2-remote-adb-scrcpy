@@ -3,7 +3,7 @@ import { toDevice, wheelToScroll } from "../lib/coords";
 import { mapKey } from "../lib/keys";
 import { MirrorClient, webCodecsSupported } from "../lib/mirror";
 import { KEY_DOWN, KEY_UP, MOTION_DOWN, MOTION_MOVE, MOTION_UP } from "../lib/protocol";
-import { formatReading, markScreenHintSeen, screenHintSeen, StreamMeter, type StreamReading } from "../lib/view";
+import { markScreenHintSeen, screenHintSeen } from "../lib/view";
 import { Icon, Spinner } from "./Icon";
 
 export type AudioState = "none" | "muted" | "on";
@@ -46,7 +46,6 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
   const [audio, setAudio] = useState<AudioState>("none");
   const supported = webCodecsSupported();
   const [hintSeen, setHintSeen] = useState(() => screenHintSeen());
-  const [reading, setReading] = useState<StreamReading | null>(null);
 
   const toastRef = useRef(onToast);
   toastRef.current = onToast;
@@ -89,22 +88,6 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
   const running = localState === "running" || localState === "starting";
   const starting = localState === "starting" || (running && size.width === 0);
   const streaming = running && !starting;
-
-  // The readout: what this browser actually receives and paints, once a second.
-  useEffect(() => {
-    if (!streaming) {
-      setReading(null);
-      return;
-    }
-    const meter = new StreamMeter();
-    const tick = () => {
-      const client = clientRef.current;
-      if (client) setReading(meter.sample(client.counters, performance.now()));
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [streaming]);
 
   const dismissHint = useCallback(() => {
     setHintSeen((seen) => {
@@ -274,11 +257,6 @@ export const Screen = forwardRef<ScreenHandle, Props>(function Screen(
             )}
             {starting && <Spinner size={22} />}
           </div>
-        )}
-        {streaming && (
-          <span className="stream-readout" role="status" aria-label={`Stream: ${formatReading(size.width, size.height, reading)}`}>
-            {formatReading(size.width, size.height, reading)}
-          </span>
         )}
       </div>
       {deviceReady && streaming && !hintSeen && (
