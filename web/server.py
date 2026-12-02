@@ -82,8 +82,8 @@ class Settings:
         if self.mode == MODE_GATEWAY and self.auth == AUTH_NONE:
             raise SystemExit("Gateway mode needs CDC_WEB_AUTH=password or link.")
         self.password = os.environ.get("CDC_WEB_PASSWORD", "")
-        if self.auth == AUTH_PASSWORD and len(self.password) < 12:
-            raise SystemExit("Password sign-in needs CDC_WEB_PASSWORD of at least 12 characters.")
+        if self.auth == AUTH_PASSWORD and len(self.password) < 10:
+            raise SystemExit("Password sign-in needs CDC_WEB_PASSWORD of at least 10 characters.")
         self.link_key = os.environ.get("CDC_WEB_LINK_KEY", "")
         if self.auth == AUTH_LINK and len(self.link_key) < 32:
             raise SystemExit("Link access needs CDC_WEB_LINK_KEY of at least 32 characters.")
@@ -246,7 +246,9 @@ _failed_logins: dict[str, list[float]] = {}
 
 @app.post("/login")
 async def login(request: Request, name: str = Form(...), password: str = Form(...)):
-    client = request.client.host if request.client else "?"
+    # Behind nginx every request comes from 127.0.0.1; count attempts per
+    # visitor (X-Real-IP), or one person's typos would lock everyone out.
+    client = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
     recent = [t for t in _failed_logins.get(client, []) if time.time() - t < 300]
     if len(recent) >= 8:
         raise HTTPException(status_code=429, detail="Too many attempts; wait five minutes.")

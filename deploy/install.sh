@@ -63,8 +63,24 @@ EOF
 fi
 chmod 600 "$ENV_FILE"
 chown "$RUN_AS:$RUN_AS" "$DATA"
-key=$(grep '^CDC_WEB_LINK_KEY=' "$ENV_FILE" | cut -d= -f2-)
-[ ${#key} -ge 32 ] || { echo "CDC_WEB_LINK_KEY in $ENV_FILE is too short." >&2; exit 1; }
+setting() { grep "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2-; }
+auth=$(setting CDC_WEB_AUTH)
+key=$(setting CDC_WEB_LINK_KEY)
+case "$auth" in
+    link)
+        [ ${#key} -ge 32 ] || { echo "CDC_WEB_LINK_KEY in $ENV_FILE is too short." >&2; exit 1; }
+        path="/control/$key/"
+        link_header="proxy_set_header X-CDC-Link $key;"
+        ;;
+    password)
+        [ -n "$(setting CDC_WEB_PASSWORD)" ] || { echo "Set CDC_WEB_PASSWORD in $ENV_FILE." >&2; exit 1; }
+        path=$(setting CDC_WEB_PATH)
+        path=${path:-/console/}
+        link_header=""
+        ;;
+    *) echo "CDC_WEB_AUTH in $ENV_FILE must be link or password." >&2; exit 1 ;;
+esac
+case "$path" in /*/) ;; *) echo "CDC_WEB_PATH must start and end with /." >&2; exit 1 ;; esac
 
 echo "==> Service"
 install -m 0644 "$release/deploy/cdc-web.service" /etc/systemd/system/cdc-web.service
@@ -76,7 +92,8 @@ systemctl restart cdc-web
 echo "==> nginx"
 backup="$SITE.before-cdc-web.$(date +%Y%m%d%H%M%S)"
 cp -a "$SITE" "$backup"
-sed "s|@KEY@|$key|g" "$release/deploy/nginx-cdc-web.conf" > "$SNIPPET.new"
+sed -e "s|@PATH_NO_SLASH@|${path%/}|g" -e "s|@PATH@|$path|g" -e "s|@LINK_HEADER@|$link_header|g" \
+    "$release/deploy/nginx-cdc-web.conf" > "$SNIPPET.new"
 [ -f "$SNIPPET" ] && cp -a "$SNIPPET" "$SNIPPET.previous"
 mv "$SNIPPET.new" "$SNIPPET"
 chmod 600 "$SNIPPET"
@@ -96,20 +113,26 @@ else
 fi
 
 echo "==> Checks"
+local_check() { curl -s -o /dev/null -w '%{http_code}' -H "X-CDC-Link: $key" http://127.0.0.1:8765/login; }
 for _ in $(seq 1 20); do
-    if curl -fsS -o /dev/null -H "X-CDC-Link: $key" http://127.0.0.1:8765/; then break; fi
+    case "$(local_check)" in 200|307) break ;; esac
     sleep 1
 done
-curl -fsS -o /dev/null -H "X-CDC-Link: $key" http://127.0.0.1:8765/ \
-    || { journalctl -u cdc-web -n 40 --no-pager >&2; exit 1; }
-status=$(curl -s -o /dev/null -w '%{http_code}' "https://cdm.convrse.ai/control/$key/")
-[ "$status" = "200" ] || { echo "https check returned $status" >&2; exit 1; }
-blocked=$(curl -s -o /dev/null -w '%{http_code}' -H "X-CDC-Link: wrong" http://127.0.0.1:8765/)
-[ "$blocked" = "404" ] || { echo "The console answered without the key ($blocked)." >&2; exit 1; }
+case "$(local_check)" in 200|307) ;; *) journalctl -u cdc-web -n 40 --no-pager >&2; exit 1 ;; esac
+if [ "$auth" = link ]; then
+    status=$(curl -s -o /dev/null -w '%{http_code}' "https://cdm.convrse.ai$path")
+    [ "$status" = "200" ] || { echo "https check returned $status" >&2; exit 1; }
+    blocked=$(curl -s -o /dev/null -w '%{http_code}' -H "X-CDC-Link: wrong" http://127.0.0.1:8765/)
+    [ "$blocked" = "404" ] || { echo "The console answered without the key ($blocked)." >&2; exit 1; }
+else
+    status=$(curl -s -o /dev/null -w '%{http_code}' "https://cdm.convrse.ai${path}login")
+    [ "$status" = "200" ] || { echo "https sign-in page returned $status" >&2; exit 1; }
+    gated=$(curl -s -o /dev/null -w '%{http_code}' "https://cdm.convrse.ai$path")
+    [ "$gated" = "307" ] || { echo "The console opened without signing in ($gated)." >&2; exit 1; }
+fi
 
 echo "==> Old releases"
 ls -1dt "$BASE"/releases/* | tail -n +$((KEEP_RELEASES + 1)) | xargs -r rm -rf
 
 echo
-echo "Done. Private link (bookmark it; anyone with it can control the boxes):"
-echo "    https://cdm.convrse.ai/control/$key/"
+echo "Done. The console is at https://cdm.convrse.ai$path"

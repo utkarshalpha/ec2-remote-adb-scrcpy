@@ -104,5 +104,40 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(response.headers["location"], "login")
 
 
+@unittest.skipIf(TestClient is None, "fastapi is not installed")
+class PasswordBehindNginxTests(unittest.TestCase):
+    PASSWORD = "test-pass-1234"
+
+    def setUp(self):
+        self.server = load_server(CDC_WEB_MODE="gateway", CDC_WEB_AUTH="password",
+                                  CDC_WEB_PASSWORD=self.PASSWORD)
+        self.client = TestClient(self.server.app, base_url="https://testserver")
+        self.nginx = {"X-Forwarded-Prefix": "/console/", "X-Forwarded-Proto": "https"}
+
+    def tearDown(self):
+        sys.modules.pop("server", None)
+
+    def _login(self, password, ip="203.0.113.5"):
+        return self.client.post("/login", data={"name": "Operator", "password": password},
+                                headers={**self.nginx, "X-Real-IP": ip}, follow_redirects=False)
+
+    def test_the_right_password_signs_in_under_the_prefix(self):
+        response = self._login(self.PASSWORD)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "./")
+        self.assertIn("Path=/console/", response.headers["set-cookie"])
+
+    def test_a_wrong_password_goes_back_to_the_form(self):
+        response = self._login("nope-nope-nope")
+        self.assertEqual(response.headers["location"], "login?failed=1")
+        self.assertNotIn("set-cookie", response.headers)
+
+    def test_lockout_is_per_visitor_not_for_everyone(self):
+        for _ in range(8):
+            self._login("wrong-password", ip="198.51.100.1")
+        self.assertEqual(self._login("wrong-password", ip="198.51.100.1").status_code, 429)
+        self.assertEqual(self._login(self.PASSWORD, ip="198.51.100.2").status_code, 303)
+
+
 if __name__ == "__main__":
     unittest.main()
