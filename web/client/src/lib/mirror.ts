@@ -35,7 +35,9 @@ export class MirrorClient {
     private readonly canvas: HTMLCanvasElement,
     private readonly callbacks: MirrorCallbacks,
   ) {
-    this.context = canvas.getContext("2d", { alpha: false, desynchronized: true });
+    // Not desynchronized: that low-latency mode skips the compositor and
+    // flickers on virtual and remote-desktop GPUs, for a gain of a frame.
+    this.context = canvas.getContext("2d", { alpha: false });
   }
 
   start() {

@@ -230,22 +230,20 @@ input[type="file"] { padding: 3px; font-size: 12px; }
 
 /* -------------------------------------------------------------- wallpaper */
 /* Content layer. It exists so the glass has something to refract; it never
-   sits behind the device screen's pixels. */
+   sits behind the device screen's pixels. It stays still: a drifting blur
+   changes a few percent of the screen every second, which screen-sharing
+   tools such as Chrome Remote Desktop re-send as flickering colour bands. */
 .wallpaper { position: fixed; inset: 0; overflow: hidden; background: var(--wall); }
 .blob {
   position: absolute; width: 62vmax; height: 62vmax; border-radius: 50%;
-  filter: blur(70px); opacity: var(--blob-opacity); will-change: transform;
+  filter: blur(70px); opacity: var(--blob-opacity);
 }
-.b1 { background: var(--blob-1); top: -26vmax; left: -14vmax; animation: drift-a 48s ease-in-out infinite alternate; }
-.b2 { background: var(--blob-2); bottom: -30vmax; right: -18vmax; animation: drift-b 56s ease-in-out infinite alternate; }
+.b1 { background: var(--blob-1); top: -26vmax; left: -14vmax; }
+.b2 { background: var(--blob-2); bottom: -30vmax; right: -18vmax; }
 .b3 {
   background: radial-gradient(circle at 30% 30%, var(--blob-3), transparent 65%), radial-gradient(circle at 75% 70%, var(--blob-4), transparent 60%);
   top: 18vh; left: 28vw; width: 54vmax; height: 40vmax;
-  animation: drift-c 64s ease-in-out infinite alternate;
 }
-@keyframes drift-a { to { transform: translate(8vmax, 6vmax) scale(1.08); } }
-@keyframes drift-b { to { transform: translate(-7vmax, -5vmax) scale(1.06); } }
-@keyframes drift-c { to { transform: translate(-6vmax, 4vmax) scale(0.94); } }
 
 /* ----------------------------------------------------------------- layout */
 .app { position: fixed; inset: 0; }
@@ -749,7 +747,7 @@ input.switch:checked::after { transform: translateX(16px); }
   :root { --stroke: rgba(255, 255, 255, 0.5); --glass-line: rgba(255, 255, 255, 0.55); --separator: rgba(255, 255, 255, 0.4); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .blob, .empty-mark.is-busy { animation: none; }
+  .empty-mark.is-busy { animation: none; }
   .toast, .sheet, .scrim { animation: none; }
   button, .chev, input.switch, input.switch::after, .progress-fill { transition: none; }
   button:active:not(:disabled), .round-key:active:not(:disabled), .ok:active:not(:disabled) { transform: none; }
