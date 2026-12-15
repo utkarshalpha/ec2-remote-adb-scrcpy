@@ -223,7 +223,7 @@ export function KeySheet({ onClose, onDone }: { onClose(): void; onDone(text: st
       </div>
       <h2 id="key-title">Add the cdm.convrse.ai SSH key</h2>
       <p>Choose the .pem file, or paste its contents. It is stored for your Windows account only.</p>
-      <input type="file" accept=".pem,.key,text/plain" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+      <input type="file" aria-label="Private key file" accept=".pem,.key,text/plain" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
       <textarea
         rows={5}
         placeholder="-----BEGIN … PRIVATE KEY-----"

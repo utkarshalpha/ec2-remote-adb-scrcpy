@@ -78,6 +78,11 @@ export class MirrorClient {
     return this.socket !== null;
   }
 
+  /** True once the control channel can carry input (running includes still connecting). */
+  get open(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
+  }
+
   send(message: ControlMessage) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }

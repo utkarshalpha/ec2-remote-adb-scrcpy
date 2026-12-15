@@ -85,7 +85,7 @@ export function UsagePanel({
       <div className="usage">
         <ul className="usage-list" role="tablist" aria-label="Metric">
           {USAGE_KEYS.map((key) => (
-            <li key={key}>
+            <li key={key} role="presentation">
               <button role="tab" aria-selected={selected === key} className={`metric-${key}`} onClick={() => setSelected(key)}>
                 <span className="swatch" />
                 <span className="usage-name">{LABELS[key]}</span>

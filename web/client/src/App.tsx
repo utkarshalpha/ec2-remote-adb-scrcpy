@@ -9,6 +9,8 @@ import { Icon } from "./components/Icon";
 import { AppsPanel, CustomStream, DeviceCard, DisplayPanel, RemotePanel, StatusPill, ToolsPanel } from "./components/Panels";
 import { Screen, type MirrorStatus, type ScreenHandle } from "./components/Screen";
 import { UsagePanel } from "./components/Usage";
+import { PhoneApp } from "./components/phone/PhoneApp";
+import { usePhoneLayout } from "./components/phone/usePhoneLayout";
 
 type Tab = "remote" | "apps" | "tools" | "display" | "usage" | "log";
 const TABS: Array<{ id: Tab; label: string; icon: string }> = [
@@ -49,6 +51,8 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(() => remembered("cdc.inspectorOpen", "1", ["0", "1"]) === "1");
   const [mirror, setMirror] = useState<MirrorStatus>({ supported: true, running: false, starting: false, audio: "none" });
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+  const [phoneUsage, setPhoneUsage] = useState(false);
+  const phone = usePhoneLayout();
   const eventsRef = useRef<EventsClient | null>(null);
   const screenRef = useRef<ScreenHandle>(null);
 
@@ -98,7 +102,7 @@ export default function App() {
 
   // Usage is sampled only while its tab is showing and the page is visible.
   const connectionOpen = state.connection === "open";
-  const usageWanted = inspectorOpen && tab === "usage" && !hidden;
+  const usageWanted = (phone ? phoneUsage : inspectorOpen && tab === "usage") && !hidden;
   useEffect(() => {
     if (connectionOpen && eventsRef.current?.send({ cmd: "usage", on: usageWanted })) {
       dispatch({ type: "usage-wanted", on: usageWanted });
@@ -115,8 +119,8 @@ export default function App() {
     remember("cdc.inspectorOpen", open ? "1" : "0");
   };
 
-  const connect = () => {
-    const text = port.trim();
+  const connect = (value?: string) => {
+    const text = (value ?? port).trim();
     if (parsePort(text) === null) {
       // Same reply the server gives, without the round trip.
       dispatch({ type: "connect-request", port: text, at: Date.now() });
@@ -192,9 +196,69 @@ export default function App() {
     connected: connected && !connecting,
     connecting,
     blocked: needsKey || !connectionOpen,
-    onConnect: connect,
+    onConnect: () => connect(),
     onDisconnect: disconnect,
   };
+
+  // Toasts and sheets: the same in both layouts.
+  const overlays = (
+    <>
+      <Toasts toasts={state.toasts} onDismiss={dismiss} />
+
+      {confirm && confirming && (
+        <ConfirmSheet
+          title={confirm.title}
+          text={confirm.text}
+          action={confirm.action}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => {
+            send({ cmd: "op", name: confirming, confirmed: true });
+            setConfirming(null);
+          }}
+        />
+      )}
+      {addingKey && (
+        <KeySheet
+          onClose={() => setAddingKey(false)}
+          onDone={(text) => {
+            setAddingKey(false);
+            toast("info", text);
+            send({ cmd: "state" });
+          }}
+        />
+      )}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <PhoneApp
+        layout={phone}
+        state={state}
+        info={info}
+        ready={ready}
+        connected={connected}
+        connecting={connecting}
+        needsKey={needsKey}
+        elapsed={elapsed}
+        progressLine={progressLine}
+        port={port}
+        onPort={setPort}
+        connect={connect}
+        disconnect={disconnect}
+        send={send}
+        runOp={runOp}
+        install={install}
+        upload={upload}
+        capture={capture}
+        onAddKey={() => setAddingKey(true)}
+        onClearLog={() => dispatch({ type: "clear-log" })}
+        onToast={toast}
+        onUsageWanted={setPhoneUsage}
+        overlays={overlays}
+      />
+    );
+  }
 
   return (
     <div className={`app${inspectorOpen ? " has-inspector" : ""}`}>
@@ -420,30 +484,7 @@ export default function App() {
         </div>
       </aside>
 
-      <Toasts toasts={state.toasts} onDismiss={dismiss} />
-
-      {confirm && confirming && (
-        <ConfirmSheet
-          title={confirm.title}
-          text={confirm.text}
-          action={confirm.action}
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => {
-            send({ cmd: "op", name: confirming, confirmed: true });
-            setConfirming(null);
-          }}
-        />
-      )}
-      {addingKey && (
-        <KeySheet
-          onClose={() => setAddingKey(false)}
-          onDone={(text) => {
-            setAddingKey(false);
-            toast("info", text);
-            send({ cmd: "state" });
-          }}
-        />
-      )}
+      {overlays}
     </div>
   );
 }
