@@ -73,8 +73,38 @@ class SessionCookieTests(unittest.TestCase):
         response = self.client.get("/login", headers=NGINX)
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
+        self.assertIn("script-src 'self'", response.headers["content-security-policy"])
+        self.assertNotIn("<script>", response.text)      # inline scripts would be blocked
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
         self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get("/static/login.js", headers=NGINX).status_code, 200)
+
+    def test_a_name_in_any_language_can_sign_in(self):
+        name = "Vivek कुमार · Ünal"
+        response = self.client.post("/login", data={"name": name, "password": PASSWORD},
+                                    headers=NGINX, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        token = response.cookies.get("cdc_session")
+        self.assertTrue(token.isascii())
+        info = self._info(token)
+        self.assertEqual(info.status_code, 200)
+        self.assertEqual(info.json()["operator"], name)
+
+    def test_old_uploads_are_removed_and_nothing_else(self):
+        uploads = self.server.settings.data_dir / "uploads"
+        old, fresh, foreign = (uploads / "0123456789abcdef", uploads / "fedcba9876543210",
+                               uploads / "keep-me")
+        for folder in (old, fresh, foreign):
+            folder.mkdir(parents=True)
+            (folder / "app.apk").write_bytes(b"x")
+        now = time.time()
+        stale = now - self.server.UPLOAD_KEEP_SECONDS - 60
+        os.utime(old, (stale, stale))
+        os.utime(foreign, (stale, stale))
+        self.server._sweep_uploads(now=now)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(foreign.exists())
 
     def test_another_sites_socket_is_refused(self):
         token = self._sign_in()

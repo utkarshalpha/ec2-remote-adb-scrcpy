@@ -18,10 +18,17 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
+import shutil
 import sys
 import time
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
+
+# Operator names can be in any script: a console that cannot show a character
+# must not turn a log line into a failed sign-in.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="backslashreplace")
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -140,7 +147,8 @@ class SecurityHeaders:
     HEADERS = [
         (b"x-frame-options", b"DENY"),
         (b"content-security-policy",
-         b"frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"),
+         b"script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; "
+         b"object-src 'none'"),
         (b"x-content-type-options", b"nosniff"),
         (b"referrer-policy", b"no-referrer"),
         (b"cross-origin-opener-policy", b"same-origin"),
@@ -176,7 +184,8 @@ last_seen: dict[str, float] = {}
 
 
 # ------------------------------------------------------------------ auth --
-# A session cookie is "<id>:<issued>:<operator>.<mac>".  It expires after
+# A session cookie is "<id>:<issued>:<operator>.<mac>", with the operator's name
+# percent-encoded because cookie values must be plain ASCII.  It expires after
 # SESSION_MAX_AGE, a signed-out id is refused until it would have expired, and
 # the signing key includes the password, so changing the password signs
 # everyone out.
@@ -212,7 +221,7 @@ def _operator_from(token):
     age = time.time() - int(issued)
     if age > SESSION_MAX_AGE or age < -60 or session_id in _revoked:
         return None, None
-    return session_id, operator or None
+    return session_id, unquote(operator) or None
 
 
 def _revoke(session_id):
@@ -237,7 +246,7 @@ def _session_for(token, create_loop=None):
 
 
 def _new_token(operator):
-    return _sign(f"{secrets.token_hex(16)}:{int(time.time())}:{operator}")
+    return _sign(f"{secrets.token_hex(16)}:{int(time.time())}:{quote(operator, safe='')}")
 
 
 def _same_origin(socket: WebSocket) -> bool:
@@ -363,26 +372,53 @@ async def info(request: Request):
 
 
 # ------------------------------------------------------------ uploads etc --
+# Installs run in the background for up to ten minutes, so an upload folder is
+# kept for an hour and then removed by the next upload (or the next start).
+UPLOAD_KEEP_SECONDS = 3600
+_UPLOAD_FOLDER = re.compile(r"[0-9a-f]{16}")
+
+
+def _sweep_uploads(now=None):
+    root = settings.data_dir / "uploads"
+    if not root.is_dir():
+        return
+    now = time.time() if now is None else now
+    for folder in root.iterdir():
+        # Only folders this server made: a 16-hex-digit name, a real directory.
+        if not _UPLOAD_FOLDER.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            if now - folder.stat().st_mtime > UPLOAD_KEEP_SECONDS:
+                shutil.rmtree(folder)
+        except OSError:
+            pass
+
+
 @app.post("/api/apk")
 async def upload_apk(request: Request, files: list[UploadFile] = File(...)):
     session = _require(request)
     if not session.serial:
         raise HTTPException(status_code=409, detail="No active device")
+    await asyncio.to_thread(_sweep_uploads)
     folder = settings.data_dir / "uploads" / secrets.token_hex(8)
     folder.mkdir(parents=True, exist_ok=True)
     paths, total = [], 0
-    for upload in files:
-        name = os.path.basename(upload.filename or "app.apk")
-        if not name.lower().endswith(".apk"):
-            raise HTTPException(status_code=400, detail=f"{name} is not an .apk")
-        target = folder / name
-        with target.open("wb") as handle:
-            while chunk := await upload.read(1 << 20):
-                total += len(chunk)
-                if total > MAX_APK_BYTES:
-                    raise HTTPException(status_code=413, detail="APK upload too large")
-                handle.write(chunk)
-        paths.append(str(target))
+    try:
+        for upload in files:
+            name = os.path.basename(upload.filename or "app.apk")
+            if not name.lower().endswith(".apk"):
+                raise HTTPException(status_code=400, detail=f"{name} is not an .apk")
+            target = folder / name
+            with target.open("wb") as handle:
+                while chunk := await upload.read(1 << 20):
+                    total += len(chunk)
+                    if total > MAX_APK_BYTES:
+                        raise HTTPException(status_code=413, detail="APK upload too large")
+                    handle.write(chunk)
+            paths.append(str(target))
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     await asyncio.to_thread(session.host.call, "install_apk", uploads=paths)
     return {"ok": True, "files": [os.path.basename(p) for p in paths]}
 
@@ -570,6 +606,7 @@ async def _reap_idle_sessions():
 @app.on_event("startup")
 async def _startup():
     asyncio.create_task(_reap_idle_sessions())
+    await asyncio.to_thread(_sweep_uploads)
 
 
 @app.on_event("shutdown")
