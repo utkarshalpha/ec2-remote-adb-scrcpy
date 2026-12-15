@@ -11,8 +11,14 @@ their own computer: no SSH key, no adb, no scrcpy.
 2. Open `https://cdm.convrse.ai/console/` and sign in.
 3. Enter the tunnel port, choose **Connect**, then **Start mirror**.
 
-Chrome, Edge and Safari 16.4 or later are supported. The screen is decoded
-with WebCodecs, which Firefox does not fully support yet.
+Use a current Chrome or Edge. The screen is decoded with WebCodecs: Safari
+needs 16.4 or later for the picture, and where a browser cannot decode the
+sound the mirror runs silently. Safari and real phones have not been tested
+end to end yet.
+
+On a phone the console asks to be held sideways, then shows the box's picture
+with a control rail beside it (touch pad, Back, Home, volume, keyboard) that
+can be hidden; **More** holds the other panels.
 
 Do not open the same device from the desktop app and the web console at the
 same time: both use the gateway's ADB server.
