@@ -48,7 +48,10 @@ class UsageWindowTests(unittest.TestCase):
             mock.patch.object(conn, "app_data_dir", return_value=self.data_dir),
             # Never adopt the real Downloads key into the test store.
             mock.patch.object(os.path, "expanduser",
-                              side_effect=lambda p: p.replace("~", self.temp_dir.name)),
+                              # Only a leading "~": Windows short paths such as
+                              # C:\Users\RUNNER~1 contain one too.
+                              side_effect=lambda p: (self.temp_dir.name + p[1:]
+                                                     if p.startswith("~") else p)),
         ]
         for patch in self.patches:
             patch.start()

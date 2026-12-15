@@ -16,7 +16,7 @@ for path in (str(ROOT), str(WEB)):
 
 try:
     from fastapi.testclient import TestClient
-except ImportError:  # pragma: no cover - web requirements not installed
+except (ImportError, RuntimeError):  # pragma: no cover - web/test requirements not installed
     TestClient = None
 
 KEY = "k" * 40
