@@ -14,6 +14,7 @@ import {
   type PhoneLayout,
   type RecentBox,
 } from "../../lib/phone";
+import { goFullscreenLandscape, OWN_FULLSCREEN_ATTR, tapWantsFullscreen } from "../../lib/fullscreen";
 import { KEYCODE } from "../../lib/keys";
 import { LogPanel } from "../Extras";
 import { Icon } from "../Icon";
@@ -110,6 +111,28 @@ export function PhoneApp(props: PhoneAppProps) {
     rootRef.current?.toggleAttribute("inert", layout === "rotate");
   }, [layout]);
 
+  // On a phone the first tap anywhere goes full screen and sideways, and so
+  // does any tap while the phone is upright. The browser allows full screen
+  // only inside a tap, and for a finger that is the pointerup.
+  const firstTap = useRef(true);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  useEffect(() => {
+    const onTap = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const wanted = tapWantsFullscreen({
+        firstTap: firstTap.current,
+        upright: layoutRef.current === "rotate",
+        alreadyFullscreen: Boolean(document.fullscreenElement),
+        onOwnControl: Boolean(target?.closest(`[${OWN_FULLSCREEN_ATTR}]`)),
+      });
+      firstTap.current = false;
+      if (wanted) void goFullscreenLandscape();
+    };
+    document.addEventListener("pointerup", onTap, true);
+    return () => document.removeEventListener("pointerup", onTap, true);
+  }, []);
+
   useEffect(() => {
     if (!ready) {
       setDrawerOpen(false);
@@ -187,17 +210,11 @@ export function PhoneApp(props: PhoneAppProps) {
   };
 
   const startFullscreen = async () => {
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        return;
-      }
-      await document.documentElement.requestFullscreen();
-      const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      await orientation.lock?.("landscape").catch(() => undefined);
-    } catch {
-      // Full screen is a convenience; the page works without it.
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => undefined);
+      return;
     }
+    await goFullscreenLandscape();
   };
 
   const toolsProps = {
@@ -348,7 +365,7 @@ export function PhoneApp(props: PhoneAppProps) {
                   {picture.running ? "Stop screen" : "Show screen"}
                 </button>
                 {canFullscreen && (
-                  <button className="ph-chip-button" onClick={startFullscreen}>
+                  <button className="ph-chip-button" onClick={startFullscreen} data-own-fullscreen="">
                     <Icon name="fullscreen" size={18} />
                     {fullscreen ? "Exit full screen" : "Full screen"}
                   </button>
@@ -406,6 +423,7 @@ export function PhoneApp(props: PhoneAppProps) {
             <path d="M86 30a30 30 0 0 1 14 26M100 46v10h-10" className="ph-rotate-new" />
           </svg>
           <h1 id="ph-rotate-title">Turn your phone sideways</h1>
+          {canFullscreen && <p className="ph-rotate-hint">Or tap anywhere to go full screen.</p>}
         </section>
       )}
 

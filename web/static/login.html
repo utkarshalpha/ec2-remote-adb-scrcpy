@@ -95,6 +95,23 @@
     .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   }
 
+  /* A phone held upright gets only the turn-your-phone screen: the console is
+     used sideways from the very first page. Same rule as web/client/src/lib/phone.ts. */
+  .rotate { display: none; }
+  @media (pointer: coarse) and (orientation: portrait) and (max-width: 600px) {
+    form { display: none; }
+    .rotate {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 18px; text-align: center; min-height: 60vh;
+    }
+  }
+  .rotate h1 { font-size: 26px; line-height: 1.2; }
+  .rotate p { margin: 0; color: var(--label-2); font-size: 15px; }
+  .rotate p[hidden] { display: none; }
+  .rotate svg { fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+  .rotate .old { stroke: currentColor; opacity: 0.35; }
+  .rotate .new { stroke: var(--accent); }
+
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     form { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
@@ -109,6 +126,15 @@
 </head>
 <body>
 <div class="wallpaper" aria-hidden="true"><span></span><span></span><span></span></div>
+<section class="rotate" aria-labelledby="rotate-title">
+  <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+    <rect x="40" y="18" width="40" height="72" rx="9" class="old"/>
+    <rect x="24" y="52" width="72" height="40" rx="9" class="new"/>
+    <path d="M86 30a30 30 0 0 1 14 26M100 46v10h-10" class="new"/>
+  </svg>
+  <h1 id="rotate-title">Turn your phone sideways</h1>
+  <p id="rotate-hint" hidden>Or tap anywhere to go full screen.</p>
+</section>
 <form method="post" action="login">
   <header>
     <img src="static/convrse-logo.png" alt="Convrse">

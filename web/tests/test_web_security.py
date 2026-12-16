@@ -79,6 +79,14 @@ class SessionCookieTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(self.client.get("/static/login.js", headers=NGINX).status_code, 200)
 
+    def test_sign_in_is_sideways_on_phones_from_the_start(self):
+        page = self.client.get("/login", headers=NGINX).text
+        self.assertIn("Turn your phone sideways", page)
+        self.assertIn("(pointer: coarse) and (orientation: portrait) and (max-width: 600px)", page)
+        script = self.client.get("/static/login.js", headers=NGINX).text
+        self.assertIn('requestFullscreen', script)
+        self.assertIn('lock("landscape")', script)
+
     def test_a_name_in_any_language_can_sign_in(self):
         name = "Vivek कुमार · Ünal"
         response = self.client.post("/login", data={"name": name, "password": PASSWORD},

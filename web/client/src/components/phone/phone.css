@@ -292,6 +292,7 @@
     var(--wall);
 }
 .phone .ph-rotate h1 { margin: 0; font: 700 26px/1.2 var(--font-display); }
+.phone .ph-rotate-hint { margin: 0; color: var(--label-2); font-size: 15px; }
 .phone .ph-rotate-art { fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
 .phone .ph-rotate-old { stroke: currentColor; opacity: 0.35; }
 .phone .ph-rotate-new { stroke: var(--accent); }
