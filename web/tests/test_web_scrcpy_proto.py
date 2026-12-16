@@ -6,7 +6,7 @@ import struct
 import sys
 import unittest
 
-WEB = Path(__file__).resolve().parents[1] / "web"
+WEB = Path(__file__).resolve().parents[1]
 if str(WEB) not in sys.path:
     sys.path.insert(0, str(WEB))
 

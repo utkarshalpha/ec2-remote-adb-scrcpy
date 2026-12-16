@@ -7,9 +7,9 @@ import sys
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-WEB = ROOT / "web"
-for path in (str(ROOT), str(WEB)):
+WEB = Path(__file__).resolve().parents[1]
+DESKTOP = WEB.parent / "desktop"
+for path in (str(DESKTOP), str(WEB)):
     if path not in sys.path:
         sys.path.insert(0, path)
 

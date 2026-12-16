@@ -14,7 +14,7 @@ import shutil
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = ROOT / "scrcpy-runtime"
+RUNTIME = ROOT / "desktop" / "scrcpy-runtime"
 
 
 def find_adb() -> str:

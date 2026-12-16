@@ -4,7 +4,7 @@ set -Eeuo pipefail
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_ROOT"
 
-APP_VERSION="2.6.0"
+APP_VERSION="2.8.0"
 RUNTIME_VERSION="4.1"
 RUNTIME_ARCHIVE="scrcpy-macos-aarch64-v${RUNTIME_VERSION}.tar.gz"
 RUNTIME_URL="https://github.com/Genymobile/scrcpy/releases/download/v${RUNTIME_VERSION}/${RUNTIME_ARCHIVE}"
@@ -104,7 +104,7 @@ export PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR=1
   --clean \
   --distpath "$DIST_ROOT" \
   --workpath "$BUILD_ROOT/pyinstaller" \
-  scrcpy-remote-macos-arm64.spec
+  convrse-device-control-macos.spec
 
 if [[ ! -d "$APP_PATH" ]]; then
   echo "Build finished without the expected app bundle: $APP_PATH"

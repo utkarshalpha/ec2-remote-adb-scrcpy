@@ -4,6 +4,8 @@ Version 2.8.0. Windows x64.
 
 ## Quick reference
 
+Run from the `desktop` folder.
+
 ```powershell
 # Full production build: tests, app, smoke check, portable zip, installer
 .\build-release.ps1

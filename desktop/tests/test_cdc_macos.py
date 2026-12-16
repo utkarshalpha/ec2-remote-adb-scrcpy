@@ -50,7 +50,7 @@ class MacStreamCommandTests(unittest.TestCase):
 
     def test_mac_package_files_do_not_replace_the_windows_build(self):
         self.assertTrue((PROJECT_ROOT / "convrse-device-control.spec").is_file())
-        self.assertTrue((PROJECT_ROOT / "scrcpy-remote-macos-arm64.spec").is_file())
+        self.assertTrue((PROJECT_ROOT / "convrse-device-control-macos.spec").is_file())
         self.assertTrue((PROJECT_ROOT / "build-macos-arm64.sh").is_file())
 
     def test_staged_scrcpy_runtime_matches_official_v41_files(self):

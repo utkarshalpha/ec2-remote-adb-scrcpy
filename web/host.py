@@ -31,8 +31,9 @@ import threading
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+DESKTOP = ROOT / "desktop"          # the console reuses the desktop app's operations
+if str(DESKTOP) not in sys.path:
+    sys.path.insert(0, str(DESKTOP))
 
 import scrcpy_remote as legacy  # noqa: E402
 from cdc_guard_ops import GuardOpsMixin, toggle_display  # noqa: E402

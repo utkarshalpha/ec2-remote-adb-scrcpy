@@ -35,36 +35,44 @@ web console ──► gateway ADB server (127.0.0.1:5038) ──► 127.0.0.1:<t
 
 - **nginx** terminates HTTPS, sends `/console/` to the console with the prefix
   stripped, and keeps WebSockets open for mirroring.
-- **The server** (`web/server.py`, FastAPI) handles sign-in, sessions, uploads
-  and downloads. `web/session.py` connects to the tunnel through the gateway's
-  ADB server, the one the tablets trust. `web/host.py` runs the desktop app's
-  own device operations, so both forms behave the same.
-- **Mirroring** (`web/mirror.py`, `web/scrcpy_proto.py`) starts
+- **The server** (`server.py`, FastAPI) handles sign-in, sessions, uploads
+  and downloads. `session.py` connects to the tunnel through the gateway's
+  ADB server, the one the tablets trust. `host.py` runs the desktop app's
+  own device operations from `../desktop`, so both forms behave the same.
+- **Mirroring** (`mirror.py`, `scrcpy_proto.py`) starts
   `scrcpy-server` on the device and forwards its H.264 video, Opus audio and
   control channel over a WebSocket without re-encoding.
-- **The browser app** (`web/client`, React and TypeScript) decodes the video
+- **The browser app** (`client/`, React and TypeScript) decodes the video
   with WebCodecs, plays the audio, and sends touch, keyboard and remote keys.
 
 ## Running it locally
 
+From the repository root:
+
 ```sh
-pip install -r requirements-web.txt
+pip install -r web/requirements.txt
 cd web/client && npm ci && npm run build && cd ../..
 python web/server.py            # http://127.0.0.1:8765
 ```
 
+Tests: `cd web && pip install -r requirements-test.txt && python -m unittest
+discover -s tests`, and `npm test` in `web/client`.
+
 Local mode needs no sign-in and listens on 127.0.0.1 only. It opens the SSH
 tunnel itself with the key the desktop app stores, so the CDM website's port is
 all it needs. For client work, `npm run dev` in `web/client` proxies to the
-local server.
+local server. Local mode looks for adb in `desktop/scrcpy-runtime`, then on `PATH`.
 
 ## Deploying to the gateway
 
+The package needs `desktop/scrcpy-runtime/scrcpy-server` on the building
+computer. From the repository root:
+
 ```sh
-bash deploy/package.sh                       # builds dist-deploy/cdc-web-<version>.tar.gz
+bash web/deploy/package.sh                   # builds dist-deploy/cdc-web-<version>.tar.gz
 scp dist-deploy/cdc-web-<version>.tar.gz ubuntu@cdm.convrse.ai:/tmp/
 ssh ubuntu@cdm.convrse.ai
-tar -xzOf /tmp/cdc-web-<version>.tar.gz ./deploy/install.sh > /tmp/install.sh
+tar -xzOf /tmp/cdc-web-<version>.tar.gz ./web/deploy/install.sh > /tmp/install.sh
 sudo bash /tmp/install.sh /tmp/cdc-web-<version>.tar.gz
 ```
 
@@ -112,5 +120,8 @@ again if `CDC_WEB_PATH` or `CDC_WEB_AUTH` changed.
 - On the gateway, Connect accepts only tunnel ports, and an operator can only
   select the device behind their own tunnel.
 - Operations are an allow-list; key codes must be numeric; uploads must be
-  `.apk` files under 1 GB; downloads are limited to the operator's own files.
+  `.apk` files under 1 GB and are deleted an hour later; downloads are limited
+  to the operator's own files.
+- The console only runs its own scripts (Content Security Policy), and nginx
+  sends HSTS.
 - The service cannot gain privileges (`NoNewPrivileges`).

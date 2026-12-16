@@ -28,8 +28,9 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+DESKTOP = ROOT / "desktop"          # the console reuses the desktop app's operations
+if str(DESKTOP) not in sys.path:
+    sys.path.insert(0, str(DESKTOP))
 
 import cdc_connection as conn  # noqa: E402
 import cdc_stream  # noqa: E402

@@ -39,10 +39,10 @@ if [ ! -x "$BASE/venv/bin/pip" ]; then
     python3 -m venv "$BASE/venv"
 fi
 "$BASE/venv/bin/pip" install --quiet --upgrade pip
-"$BASE/venv/bin/pip" install --quiet -r "$release/requirements-web.txt"
+"$BASE/venv/bin/pip" install --quiet -r "$release/web/requirements.txt"
 
 echo "==> Mirroring server"
-install -m 0644 "$release/deploy/assets/scrcpy-server" "$BASE/shared/scrcpy-server"
+install -m 0644 "$release/web/deploy/assets/scrcpy-server" "$BASE/shared/scrcpy-server"
 
 echo "==> Settings"
 if [ ! -f "$ENV_FILE" ]; then
@@ -83,7 +83,7 @@ esac
 case "$path" in /*/) ;; *) echo "CDC_WEB_PATH must start and end with /." >&2; exit 1 ;; esac
 
 echo "==> Service"
-install -m 0644 "$release/deploy/cdc-web.service" /etc/systemd/system/cdc-web.service
+install -m 0644 "$release/web/deploy/cdc-web.service" /etc/systemd/system/cdc-web.service
 systemctl daemon-reload
 ln -sfn "$release" "$BASE/current"
 systemctl enable --quiet cdc-web
@@ -93,7 +93,7 @@ echo "==> nginx"
 backup="$SITE.before-cdc-web.$(date +%Y%m%d%H%M%S)"
 cp -a "$SITE" "$backup"
 sed -e "s|@PATH_NO_SLASH@|${path%/}|g" -e "s|@PATH@|$path|g" -e "s|@LINK_HEADER@|$link_header|g" \
-    "$release/deploy/nginx-cdc-web.conf" > "$SNIPPET.new"
+    "$release/web/deploy/nginx-cdc-web.conf" > "$SNIPPET.new"
 [ -f "$SNIPPET" ] && cp -a "$SNIPPET" "$SNIPPET.previous"
 mv "$SNIPPET.new" "$SNIPPET"
 chmod 600 "$SNIPPET"

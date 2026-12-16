@@ -32,7 +32,8 @@ if hasattr(sys.stdout, "reconfigure"):
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-for path in (HERE, ROOT):
+DESKTOP = ROOT / "desktop"          # the console reuses the desktop app's operations
+for path in (HERE, DESKTOP):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
