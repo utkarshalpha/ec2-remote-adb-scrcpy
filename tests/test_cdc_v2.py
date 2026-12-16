@@ -17,6 +17,8 @@ from PySide6.QtGui import QKeySequence, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
+import cdc_ai_guard
+import cdc_guard_ops
 import cdc_v2
 from cdc_ai_guard import (
     AI_DISPLAY_TOGGLES,
@@ -970,7 +972,7 @@ class CdcV2Tests(unittest.TestCase):
                 mock.patch.object(
                     window,
                     "_read_ai_preference_booleans",
-                    return_value=(cdc_v2.AI_SETTINGS_PREFS_PATH, preferences),
+                    return_value=(cdc_guard_ops.AI_SETTINGS_PREFS_PATH, preferences),
                 ), \
                 mock.patch.object(
                     window, "worker", side_effect=lambda callback: callback()
@@ -1088,7 +1090,7 @@ class CdcV2Tests(unittest.TestCase):
                     window,
                     "_read_ai_preference_booleans",
                     return_value=(
-                        cdc_v2.AI_SETTINGS_PREFS_PATH,
+                        cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                         self._preferences_off_mapping(),
                     ),
                 ), \
@@ -1144,7 +1146,7 @@ class CdcV2Tests(unittest.TestCase):
                     window,
                     "_read_ai_preference_booleans",
                     return_value=(
-                        cdc_v2.AI_SETTINGS_PREFS_PATH,
+                        cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                         self._preferences_off_mapping(),
                     ),
                 ), \
@@ -1193,7 +1195,7 @@ class CdcV2Tests(unittest.TestCase):
                     window,
                     "_read_ai_preference_booleans",
                     return_value=(
-                        cdc_v2.AI_SETTINGS_PREFS_PATH,
+                        cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                         self._preferences_off_mapping(),
                     ),
                 ), \
@@ -1213,7 +1215,7 @@ class CdcV2Tests(unittest.TestCase):
             b"</map>",
             b'    <string name="unrelated_setting">newer value</string>\n</map>',
         )
-        verified_xml = cdc_v2.sync_ai_display_preferences_off(
+        verified_xml = cdc_ai_guard.sync_ai_display_preferences_off(
             latest_source_xml).xml_data
         events = []
 
@@ -1230,7 +1232,7 @@ class CdcV2Tests(unittest.TestCase):
         with mock.patch.object(
                     window,
                     "_resolve_ai_preferences_path",
-                    return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                    return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                 ), \
                 mock.patch.object(
                     window, "_root_path_exists", side_effect=[False, False]
@@ -1263,12 +1265,12 @@ class CdcV2Tests(unittest.TestCase):
         self.assertEqual(changed_keys, ("ai_dc", "ai_sr"))
         self.assertEqual(backup_exists.call_count, 2)
         atomic_write.assert_called_once_with(
-            serial, "adb", verified_xml, cdc_v2.AI_SETTINGS_PREFS_PATH)
+            serial, "adb", verified_xml, cdc_guard_ops.AI_SETTINGS_PREFS_PATH)
         navigate_settings.assert_called_once_with(serial)
         self.assertLess(events.index("write"), events.index("navigate"))
         self.assertIn(
             mock.call(
-                "shell", "am", "force-stop", cdc_v2.AI_SETTINGS_PACKAGE,
+                "shell", "am", "force-stop", cdc_guard_ops.AI_SETTINGS_PACKAGE,
                 serial=serial, timeout=20, telemetry=False,
             ),
             adb_command.call_args_list,
@@ -1281,7 +1283,7 @@ class CdcV2Tests(unittest.TestCase):
         with mock.patch.object(
                     window,
                     "_resolve_ai_preferences_path",
-                    return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                    return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                 ), \
                 mock.patch.object(
                     window, "_root_path_exists", return_value=False
@@ -1318,7 +1320,7 @@ class CdcV2Tests(unittest.TestCase):
         with mock.patch.object(
                     window,
                     "_resolve_ai_preferences_path",
-                    return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                    return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                 ), \
                 mock.patch.object(
                     window, "_root_path_exists", side_effect=[False, False]
@@ -1360,14 +1362,14 @@ class CdcV2Tests(unittest.TestCase):
         window = self._window()
         serial = "non-exact-cache-rk"
         source_xml = self._preferences_xml("ai_dc")
-        expected_xml = cdc_v2.sync_ai_display_preferences_off(source_xml).xml_data
+        expected_xml = cdc_ai_guard.sync_ai_display_preferences_off(source_xml).xml_data
         non_exact_xml = expected_xml.replace(
             b"</map>", b'    <string name="unrelated">lost</string>\n</map>')
 
         with mock.patch.object(
                     window,
                     "_resolve_ai_preferences_path",
-                    return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                    return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                 ), \
                 mock.patch.object(
                     window, "_root_path_exists", side_effect=[False, False]
@@ -1385,7 +1387,7 @@ class CdcV2Tests(unittest.TestCase):
                 window._synchronize_ai_preferences_off(serial, "adb")
 
         atomic_write.assert_called_once_with(
-            serial, "adb", expected_xml, cdc_v2.AI_SETTINGS_PREFS_PATH)
+            serial, "adb", expected_xml, cdc_guard_ops.AI_SETTINGS_PREFS_PATH)
 
     def test_preference_sync_aborts_for_backup_and_unsafe_xml(self):
         window = self._window()
@@ -1403,7 +1405,7 @@ class CdcV2Tests(unittest.TestCase):
         with mock.patch.object(
                     window,
                     "_resolve_ai_preferences_path",
-                    return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                    return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                 ), \
                 mock.patch.object(
                     window, "_root_path_exists", return_value=True
@@ -1425,7 +1427,7 @@ class CdcV2Tests(unittest.TestCase):
                     mock.patch.object(
                         window,
                         "_resolve_ai_preferences_path",
-                        return_value=cdc_v2.AI_SETTINGS_PREFS_PATH,
+                        return_value=cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                     ), \
                     mock.patch.object(
                         window, "_root_path_exists", return_value=False
@@ -1497,14 +1499,14 @@ class CdcV2Tests(unittest.TestCase):
 
         token_value = mock.Mock()
         token_value.hex = token
-        with mock.patch.object(cdc_v2.uuid, "uuid4", return_value=token_value), \
+        with mock.patch.object(cdc_guard_ops.uuid, "uuid4", return_value=token_value), \
                 mock.patch.object(
                     cdc_v2.legacy, "adb_command", side_effect=adb_command
                 ) as adb_mock:
             window._write_root_preferences_atomically(serial, "adb", payload)
 
         remote_stage = f"/data/local/tmp/cdc-ai-prefs-{token}.xml"
-        remote_temp = f"{cdc_v2.AI_SETTINGS_PREFS_DIR}/.cdc-ai-prefs-{token}.tmp"
+        remote_temp = f"{cdc_guard_ops.AI_SETTINGS_PREFS_DIR}/.cdc-ai-prefs-{token}.tmp"
         calls = [item.args for item in adb_mock.call_args_list]
         self.assertEqual(captured["payload"], payload)
         self.assertFalse(Path(captured["local_path"]).exists())
@@ -1514,7 +1516,7 @@ class CdcV2Tests(unittest.TestCase):
         self.assertIn(("shell", "chmod", "0660", remote_temp), calls)
         self.assertIn(("shell", "restorecon", remote_temp), calls)
         self.assertIn(
-            ("shell", "mv", "-f", remote_temp, cdc_v2.AI_SETTINGS_PREFS_PATH),
+            ("shell", "mv", "-f", remote_temp, cdc_guard_ops.AI_SETTINGS_PREFS_PATH),
             calls,
         )
         ordered_operations = (
@@ -1523,8 +1525,8 @@ class CdcV2Tests(unittest.TestCase):
             ("shell", "chown", "system:system", remote_temp),
             ("shell", "chmod", "0660", remote_temp),
             ("shell", "restorecon", remote_temp),
-            ("shell", "mv", "-f", remote_temp, cdc_v2.AI_SETTINGS_PREFS_PATH),
-            ("shell", "restorecon", cdc_v2.AI_SETTINGS_PREFS_PATH),
+            ("shell", "mv", "-f", remote_temp, cdc_guard_ops.AI_SETTINGS_PREFS_PATH),
+            ("shell", "restorecon", cdc_guard_ops.AI_SETTINGS_PREFS_PATH),
             ("shell", "sync"),
         )
         self.assertEqual(
@@ -1564,7 +1566,7 @@ class CdcV2Tests(unittest.TestCase):
                     window,
                     "_read_ai_preference_booleans",
                     return_value=(
-                        cdc_v2.AI_SETTINGS_PREFS_PATH,
+                        cdc_guard_ops.AI_SETTINGS_PREFS_PATH,
                         self._preferences_off_mapping(),
                     ),
                 ), \

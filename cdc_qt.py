@@ -15,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 from datetime import datetime
 
 
@@ -41,28 +40,17 @@ if getattr(sys, "frozen", False) and os.name == "nt":
     os.environ["QT_QPA_PLATFORM"] = "windows"
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QColor, QIcon, QKeySequence, QPixmap, QShortcut, QTextCharFormat,
-    QTextCursor, QWindow,
-)
+from PySide6.QtGui import QColor, QIcon, QPixmap, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
-    QComboBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QScrollArea,
-    QSizePolicy,
     QSplitter,
-    QStackedWidget,
-    QStyle,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -384,56 +372,6 @@ class CommandConsole(QFrame):
                 handle.write(self.output.toPlainText())
 
 
-class MirrorHost(QFrame):
-    """Responsive host for the foreign scrcpy window and its empty state."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("MirrorHost")
-        self.setStyleSheet(
-            f"QFrame#MirrorHost {{ background: #02050A; border: 1px solid {BORDER}; "
-            "border-radius: 8px; }}")
-        self.setMinimumSize(420, 260)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.layout_root = QVBoxLayout(self)
-        self.layout_root.setContentsMargins(1, 1, 1, 1)
-        self.foreign_window = None
-        self.foreign_container = None
-
-        self.empty_state = QWidget()
-        empty_layout = QVBoxLayout(self.empty_state)
-        empty_layout.addStretch(1)
-        overline = _label("NO ACTIVE MIRROR", "Overline")
-        title = _label("Your device will appear here", "EmptyTitle")
-        detail = _label(
-            "Connect a device, choose a stream profile, then start the mirror.",
-            "Secondary")
-        for widget in (overline, title, detail):
-            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty_layout.addWidget(widget)
-        empty_layout.addStretch(1)
-        self.layout_root.addWidget(self.empty_state)
-
-    def adopt_window(self, hwnd):
-        self.clear_window()
-        self.foreign_window = QWindow.fromWinId(int(hwnd))
-        if self.foreign_window is None:
-            raise RuntimeError("Qt could not wrap the scrcpy window")
-        self.foreign_container = QWidget.createWindowContainer(
-            self.foreign_window, self, Qt.WindowType.FramelessWindowHint)
-        self.foreign_container.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.layout_root.addWidget(self.foreign_container)
-        self.empty_state.hide()
-
-    def clear_window(self):
-        if self.foreign_container is not None:
-            self.layout_root.removeWidget(self.foreign_container)
-            self.foreign_container.deleteLater()
-        self.foreign_container = None
-        self.foreign_window = None
-        self.empty_state.show()
-
-
 class OperationsMixin:
     """Receives the battle-tested non-visual CDC operations at module load."""
 
@@ -577,55 +515,6 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
         layout.addLayout(status_wrap)
         return header
 
-    def _build_sidebar(self):
-        shell = QFrame()
-        shell.setObjectName("Sidebar")
-        shell.setMinimumWidth(340)
-        shell.setMaximumWidth(430)
-        shell_layout = QVBoxLayout(shell)
-        shell_layout.setContentsMargins(8, 8, 4, 8)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content = QWidget()
-        content.setObjectName("SidebarContent")
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(2, 2, 5, 2)
-        content_layout.setSpacing(8)
-        content_layout.addWidget(self._connection_card())
-
-        category_nav = QFrame()
-        category_nav.setObjectName("CategoryNav")
-        nav_layout = QHBoxLayout(category_nav)
-        nav_layout.setContentsMargins(4, 4, 4, 4)
-        nav_layout.setSpacing(3)
-        self.category_buttons = []
-        self.category_group = QButtonGroup(self)
-        self.category_group.setExclusive(True)
-        for index, title in enumerate(("Remote", "Recovery", "Device")):
-            button = _set_role(QPushButton(title), "nav")
-            button.setCheckable(True)
-            button.setProperty("active", index == 0)
-            button.clicked.connect(lambda _checked=False, page=index: self._show_category(page))
-            self.category_group.addButton(button, index)
-            self.category_buttons.append(button)
-            nav_layout.addWidget(button, 1)
-        self.category_buttons[0].setChecked(True)
-        content_layout.addWidget(category_nav)
-
-        self.category_stack = QStackedWidget()
-        self.category_stack.addWidget(self._category_page(self._remote_card()))
-        self.category_stack.addWidget(self._category_page(self._recovery_card()))
-        self.category_stack.addWidget(self._category_page(
-            self._ai_pq_card(), self._tools_card()))
-        content_layout.addWidget(self.category_stack)
-        content_layout.addStretch(1)
-        scroll.setWidget(content)
-        shell_layout.addWidget(scroll)
-        self.sidebar_scroll = scroll
-        return shell
-
     def _category_page(self, *cards):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -636,13 +525,6 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
         layout.addStretch(1)
         return page
 
-    def _show_category(self, index):
-        self.category_stack.setCurrentIndex(index)
-        for button_index, button in enumerate(self.category_buttons):
-            button.setProperty("active", button_index == index)
-            button.style().unpolish(button)
-            button.style().polish(button)
-
     def _card(self, title):
         card = QFrame()
         card.setObjectName("Card")
@@ -652,260 +534,7 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
         layout.addWidget(_label(title, "CardTitle"))
         return card, layout
 
-    def _connection_card(self):
-        card, layout = self._card("Device connection")
-        layout.addWidget(_label("SSH PRIVATE KEY", "FieldLabel"))
-        key_row = QHBoxLayout()
-        self.pem_edit = QLineEdit()
-        self.pem_edit.setPlaceholderText("Select a .pem private key")
-        browse = _set_role(QPushButton("Browse"), "quiet")
-        browse.clicked.connect(self.select_pem_key)
-        key_row.addWidget(self.pem_edit, 1)
-        key_row.addWidget(browse)
-        layout.addLayout(key_row)
-
-        endpoint = QGridLayout()
-        endpoint.setHorizontalSpacing(8)
-        endpoint.setVerticalSpacing(4)
-        endpoint.addWidget(_label("ADB PORT", "FieldLabel"), 0, 0)
-        endpoint.addWidget(_label("LOCAL HOST", "FieldLabel"), 0, 1)
-        self.port_edit = QLineEdit(legacy.DEFAULT_ADB_PORT)
-        self.ip_edit = QLineEdit(legacy.DEFAULT_IP)
-        self.ip_edit.setReadOnly(True)
-        endpoint.addWidget(self.port_edit, 1, 0)
-        endpoint.addWidget(self.ip_edit, 1, 1)
-        layout.addLayout(endpoint)
-
-        actions = QHBoxLayout()
-        self.tunnel_button_widget = _set_role(QPushButton("Connect device"), "primary")
-        self.tunnel_button_widget.clicked.connect(self.connect_tunnel)
-        disconnect = _set_role(QPushButton("Disconnect"), "quiet")
-        disconnect.clicked.connect(self.disconnect_tunnel)
-        actions.addWidget(self.tunnel_button_widget, 2)
-        actions.addWidget(disconnect, 1)
-        layout.addLayout(actions)
-
-        layout.addWidget(_label("ACTIVE DEVICE", "FieldLabel"))
-        device_row = QHBoxLayout()
-        self.device_combo = QComboBox()
-        refresh = _set_role(QPushButton("Refresh"), "quiet")
-        refresh.clicked.connect(self.refresh_devices)
-        device_row.addWidget(self.device_combo, 1)
-        device_row.addWidget(refresh)
-        layout.addLayout(device_row)
-        layout.addWidget(_label(f"Gateway  {legacy.SSH_HOST}", "Tertiary"))
-        return card
-
-    def _remote_card(self):
-        card, layout = self._card("Remote control")
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        buttons = [
-            ("Back", lambda: self.send_keyevent("4")),
-            ("Home", lambda: self.send_keyevent("3")),
-            ("Menu", lambda: self.send_keyevent("82")),
-            ("Power", lambda: self.send_keyevent("26")),
-            ("Wake", lambda: self.send_keyevent("224")),
-            ("Sleep", lambda: self.send_keyevent("223")),
-            ("Volume −", lambda: self.send_keyevent("25")),
-            ("Mute", lambda: self.send_keyevent("164")),
-            ("Volume +", lambda: self.send_keyevent("24")),
-            ("Previous", lambda: self.send_keyevent("88")),
-            ("Play / Pause", lambda: self.send_keyevent("85")),
-            ("Next", lambda: self.send_keyevent("87")),
-            ("Enter / OK", lambda: self.send_keyevent("66")),
-            ("Screenshot", self.screenshot),
-            ("Settings", self.open_device_settings),
-        ]
-        for index, (title, callback) in enumerate(buttons):
-            button = QPushButton(title)
-            button.setObjectName("RemoteButton")
-            button.clicked.connect(callback)
-            grid.addWidget(button, index // 3, index % 3)
-        layout.addLayout(grid)
-
-        custom = QHBoxLayout()
-        self.key_edit = QLineEdit()
-        self.key_edit.setPlaceholderText("Key code")
-        self.key_edit.setMaximumWidth(100)
-        send = QPushButton("Send key code")
-        send.clicked.connect(self.send_custom_keyevent)
-        custom.addWidget(self.key_edit)
-        custom.addWidget(send, 1)
-        layout.addLayout(custom)
-        return card
-
-    def _recovery_card(self):
-        card, layout = self._card("App recovery")
-        self.current_app_label = _label("Foreground app: detected automatically", "Package")
-        self.current_app_label.setWordWrap(True)
-        layout.addWidget(self.current_app_label)
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        controls = [
-            ("Force Stop", self.force_stop_current, None),
-            ("Restart App", self.restart_current, "primary"),
-            ("Clear Cache", self.clear_current_cache, None),
-            ("Clear Data", self.clear_current_data, "danger"),
-            ("Close Background", self.close_background_apps, None),
-            ("Export Logs", self.save_recent_logs, None),
-        ]
-        for index, (title, callback, role) in enumerate(controls):
-            button = QPushButton(title)
-            if role:
-                _set_role(button, role)
-            button.clicked.connect(callback)
-            grid.addWidget(button, index // 3, index % 3)
-        layout.addLayout(grid)
-        return card
-
-    def _tools_card(self):
-        card, layout = self._card("Tools & diagnostics")
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        # Launch Claude opens a terminal preloaded with the selected device's
-        # serial, which the operator uses for ad-hoc device diagnosis.
-        controls = [
-            ("Install APK", self.install_apk),
-            ("Open Store", self.open_convrse_store),
-            ("Open CleanUp", self.open_cleanup_app),
-            ("Screenshot", self.screenshot),
-            ("Launch Claude", self.run_claude),
-        ]
-        for index, (title, callback) in enumerate(controls):
-            button = QPushButton(title)
-            button.clicked.connect(callback)
-            grid.addWidget(button, index // 2, index % 2)
-        layout.addLayout(grid)
-        self.capture_button_widget = _set_role(
-            QPushButton("Start diagnostic session"), "primary")
-        self.capture_button_widget.clicked.connect(self.toggle_debug_capture)
-        layout.addWidget(self.capture_button_widget)
-        return card
-
-    def _ai_pq_card(self):
-        card, layout = self._card("Display guard")
-        self.ai_pq_status_label = _label("Waiting for a device", "AiStatus")
-        self.ai_pq_status_label.setProperty("tone", "idle")
-        self.ai_pq_status_label.setWordWrap(True)
-        layout.addWidget(self.ai_pq_status_label)
-
-        detail = _label(
-            "Hardware AI-PQ, super-resolution, sharpening and MEMC remain off. "
-            "V1 verifies device properties directly and corrects drift automatically.",
-            "Tertiary")
-        detail.setWordWrap(True)
-        layout.addWidget(detail)
-
-        actions = QGridLayout()
-        actions.setSpacing(5)
-        enforce = _set_role(QPushButton("Enforce all off"), "primary")
-        enforce.clicked.connect(self.enforce_ai_pq_off)
-        verify = _set_role(QPushButton("Verify now"), "quiet")
-        verify.clicked.connect(self.verify_ai_pq_state)
-        settings = _set_role(QPushButton("Display settings"), "quiet")
-        settings.clicked.connect(self.open_display_settings)
-        actions.addWidget(enforce, 0, 0, 1, 2)
-        actions.addWidget(verify, 1, 0)
-        actions.addWidget(settings, 1, 1)
-        layout.addLayout(actions)
-        return card
-
-    def _build_workspace(self):
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.setChildrenCollapsible(False)
-        splitter.setHandleWidth(8)
-
-        work = QWidget()
-        work_layout = QVBoxLayout(work)
-        work_layout.setContentsMargins(0, 0, 0, 0)
-        work_layout.setSpacing(9)
-
-        toolbar = QFrame()
-        toolbar.setObjectName("StageToolbar")
-        toolbar_layout = QHBoxLayout(toolbar)
-        toolbar_layout.setContentsMargins(11, 7, 11, 7)
-        toolbar_layout.setSpacing(8)
-        toolbar_layout.addWidget(_label("●  LIVE VIEW", "Overline"))
-        toolbar_layout.addStretch(1)
-        self.session_status_label = _label("Diagnostics idle", "Tertiary")
-        self.session_status_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        toolbar_layout.addWidget(self.session_status_label)
-        self.profile_combo = QComboBox()
-        self.profile_combo.addItems(list(legacy.STREAM_PROFILES))
-        self.profile_combo.setCurrentText(legacy.DEFAULT_PROFILE)
-        self.profile_combo.setMinimumWidth(205)
-        self.start_button_widget = _set_role(QPushButton("Start mirror"), "primary")
-        self.start_button_widget.clicked.connect(self.start_scrcpy)
-        stop = _set_role(QPushButton("Stop"), "quiet")
-        stop.clicked.connect(self.stop_scrcpy)
-        toolbar_layout.addWidget(self.profile_combo)
-        toolbar_layout.addWidget(self.start_button_widget)
-        toolbar_layout.addWidget(stop)
-        self.session_detail_label = _label("", "Tertiary")
-        self.session_detail_label.hide()
-        work_layout.addWidget(toolbar)
-
-        self.mirror_frame = MirrorHost()
-        work_layout.addWidget(self.mirror_frame, 1)
-        splitter.addWidget(work)
-
-        self.console = CommandConsole()
-        splitter.addWidget(self.console)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 0)
-        splitter.setSizes([690, 190])
-        self.workspace_splitter = splitter
-        return splitter
-
-    def _build_footer(self):
-        footer = QWidget()
-        footer.setObjectName("Footer")
-        layout = QHBoxLayout(footer)
-        layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(7)
-        layout.addWidget(_label("●", "StatusDot"))
-        self.status_label = _label("Ready", "Secondary")
-        layout.addWidget(self.status_label)
-        layout.addStretch(1)
-        layout.addWidget(_label("F5  Refresh device   ·   Ctrl+L  Focus console", "Tertiary"))
-        return footer
-
-    def _install_adapters(self):
-        self.pem_var = ValueAdapter(self.pem_edit.text, self.pem_edit.setText)
-        self.port_var = ValueAdapter(self.port_edit.text, self.port_edit.setText)
-        self.ip_var = ValueAdapter(self.ip_edit.text, self.ip_edit.setText)
-        self.key_var = ValueAdapter(self.key_edit.text, self.key_edit.setText)
-        self.device_var = ValueAdapter(self.device_combo.currentText, self._set_device)
-        self.profile_var = ValueAdapter(self.profile_combo.currentText, self.profile_combo.setCurrentText)
-        self.current_app_var = ValueAdapter(self.current_app_label.text, self.current_app_label.setText)
-        self.status_var = ValueAdapter(self.status_label.text, self.status_label.setText)
-        self.session_status_var = ValueAdapter(
-            self.session_status_label.text, self.session_status_label.setText)
-        self.session_detail_var = ValueAdapter(
-            self.session_detail_label.text, self.session_detail_label.setText)
-        self.tunnel_var = ValueAdapter(self.tunnel_label.text, self.tunnel_label.setText)
-        self.tunnel_btn = ButtonAdapter(self.tunnel_button_widget)
-        self.capture_btn = ButtonAdapter(self.capture_button_widget)
-        self.start_btn = ButtonAdapter(self.start_button_widget)
-        self.device_box = ComboAdapter(self.device_combo)
-        self.device_combo.currentTextChanged.connect(self._device_changed)
-
-        self.refresh_shortcut = QShortcut(QKeySequence("F5"), self)
-        self.refresh_shortcut.activated.connect(self.refresh_devices)
-        self.console_shortcut = QShortcut(QKeySequence("Ctrl+L"), self)
-        self.console_shortcut.activated.connect(self.console.output.setFocus)
-
-    def _set_device(self, value):
-        index = self.device_combo.findText(value)
-        self.device_combo.setCurrentIndex(index)
-
     # ---------- Rockchip AI-PQ guard ----------
-    def _set_ai_pq_status(self, text, tone="idle"):
-        self.ai_pq_status_label.setText(text)
-        self.ai_pq_status_label.setProperty("tone", tone)
-        self.ai_pq_status_label.style().unpolish(self.ai_pq_status_label)
-        self.ai_pq_status_label.style().polish(self.ai_pq_status_label)
 
     @staticmethod
     def _parse_getprop(output):
@@ -934,17 +563,6 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
         identity = legacy.adb_command(
             "shell", "id", serial=serial, timeout=15, telemetry=False)
         return identity[0] == 0 and "uid=0(root)" in identity[1]
-
-    def _device_changed(self, serial):
-        serial = serial.strip()
-        if not serial:
-            self._set_ai_pq_status("Waiting for a device", "idle")
-            self._ai_guard_last_serial = None
-            return
-        if serial != self._ai_guard_last_serial:
-            self._ai_guard_last_serial = serial
-            self._set_ai_pq_status("Checking hardware picture processing…", "pending")
-            self.enforce_ai_pq_off(silent=True)
 
     def _ai_pq_watchdog(self):
         if self.active_serial():
@@ -1063,21 +681,6 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
                 self._ai_guard_lock.release()
         self.worker(job)
 
-    def open_display_settings(self):
-        serial = self.require_serial()
-        if not serial:
-            return
-        self.status_var.set("Opening display settings on the device…")
-
-        def job():
-            args = ["shell", "am", "start", "-a", "android.settings.DISPLAY_SETTINGS"]
-            result = legacy.adb_command(*args, serial=serial, timeout=30)
-            self.log_adb_result("Display Settings", serial, args, result)
-            self.set_status(
-                "Display settings opened" if result[0] == 0
-                else "Could not open display settings")
-        self.worker(job)
-
     # ---------- compatibility + telemetry ----------
     def _execute_ui(self, callback, args, kwargs):
         try:
@@ -1136,33 +739,7 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
             summary += "\n" + output
         self.logline(summary)
 
-    def _set_tunnel_state(self, text, tone="idle"):
-        self.tunnel_label.setText(text)
-        self.tunnel_label.setProperty("tone", tone)
-        self.tunnel_label.style().unpolish(self.tunnel_label)
-        self.tunnel_label.style().polish(self.tunnel_label)
-
     # ---------- Qt-native scrcpy embedding ----------
-    def _adopt_scrcpy_window(self, hwnd):
-        if not (self.scrcpy_proc and self.scrcpy_proc.poll() is None):
-            return
-        try:
-            self.scrcpy_hwnd = hwnd
-            self.mirror_frame.adopt_window(hwnd)
-            self.logline("[Mirror] scrcpy embedded into the Qt workspace.")
-        except Exception as exc:
-            self.scrcpy_hwnd = None
-            self.logline(f"[Mirror] Could not embed scrcpy ({exc}); it remains separate.")
-
-    def _resize_embedded_mirror(self):
-        # QWidget.createWindowContainer keeps the foreign window fitted to the
-        # available frame without the clipping caused by manual pixel sizing.
-        return
-
-    def _clear_mirror_embed(self):
-        self.scrcpy_hwnd = None
-        self.mirror_aspect = None
-        self.mirror_frame.clear_window()
 
     def run_claude(self):
         serial = self.active_serial()
@@ -1214,34 +791,3 @@ class CdcMainWindow(OperationsMixin, QMainWindow):
                 pass
         legacy.set_command_observer(None)
         event.accept()
-
-
-def main():
-    _startup_trace("QApplication construction started")
-    app = QApplication(sys.argv)
-    _startup_trace(f"QApplication constructed (platform={app.platformName()})")
-    app.setApplicationName(APP_NAME)
-    app.setOrganizationName("Convrse")
-    app.setWindowIcon(QIcon(resource_path("assets/convrse-logo.png")))
-    app.setStyle("Fusion")
-    app.setStyleSheet(APP_STYLESHEET)
-    _startup_trace("Application theme applied")
-    window = CdcMainWindow()
-    window.showNormal()
-    window.raise_()
-    window.activateWindow()
-    native_id = int(window.winId())
-    geometry = window.geometry()
-    _startup_trace(
-        "Main window shown; event loop starting "
-        f"(visible={window.isVisible()}, hwnd={native_id}, "
-        f"geometry={geometry.width()}x{geometry.height()})")
-    return app.exec()
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except BaseException:
-        _startup_trace("FATAL\n" + traceback.format_exc())
-        raise

@@ -42,7 +42,6 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 import cdc_connection as conn  # noqa: E402
-import cdc_stream  # noqa: E402
 import scrcpy_remote as legacy  # noqa: E402
 from mirror import TAG_VIDEO  # noqa: E402
 from session import MODE_GATEWAY, MODE_LOCAL, OperatorSession  # noqa: E402

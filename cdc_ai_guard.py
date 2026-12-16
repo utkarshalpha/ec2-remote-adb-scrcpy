@@ -319,14 +319,6 @@ class GuardEvaluation:
                 return item
         raise KeyError(preference_key)
 
-    def toggle_for_property(self, property_key: str) -> ToggleEvaluation:
-        """Return one toggle result or raise ``KeyError`` for an unknown key."""
-
-        for item in self.toggles:
-            if item.property_key == property_key:
-                return item
-        raise KeyError(property_key)
-
 
 def normalize_property_value(value: PropertyValue) -> str | None:
     """Normalize a raw mapping value without inventing a missing value.

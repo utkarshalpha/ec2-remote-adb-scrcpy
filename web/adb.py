@@ -11,7 +11,6 @@ import asyncio
 import os
 from pathlib import Path
 import shutil
-import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,5 +153,3 @@ class Adb:
             stderr=asyncio.subprocess.STDOUT, creationflags=_NO_WINDOW)
 
 
-def platform_name() -> str:
-    return "windows" if os.name == "nt" else sys.platform

@@ -11,14 +11,12 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QSize, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap, QShortcut, QWindow
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -29,7 +27,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -50,11 +47,7 @@ import cdc_tablet as tablet
 import cdc_usage as usage
 import cdc_usage_panel
 import scrcpy_remote as legacy
-from cdc_ai_guard import (  # sync_* is re-exported for callers and tests
-    AI_DISPLAY_TOGGLES,
-    AUTO_ENFORCE_ON_CONNECT,
-    sync_ai_display_preferences_off,
-)
+from cdc_ai_guard import AI_DISPLAY_TOGGLES, AUTO_ENFORCE_ON_CONNECT
 
 
 APP_NAME = legacy.APP_NAME
@@ -117,16 +110,7 @@ SIDEBAR_DEFAULT_WIDTH = 340
 MAIN_SPLITTER_KEY = "ui/main_splitter_v28"
 VOLUME_ROCKER_WIDTH = 46
 
-# Moved to cdc_guard_ops with the guard itself; re-exported for callers.
-from cdc_guard_ops import (  # noqa: E402
-    AI_SETTINGS_COMPONENT,
-    AI_SETTINGS_PACKAGE,
-    AI_SETTINGS_PREFS_BACKUP_PATH,
-    AI_SETTINGS_PREFS_DIR,
-    AI_SETTINGS_PREFS_PATH,
-    GuardOpsMixin,
-    toggle_display,
-)
+from cdc_guard_ops import GuardOpsMixin, toggle_display  # noqa: E402
 
 
 V2_STYLESHEET = v1.APP_STYLESHEET + f"""
@@ -1067,7 +1051,6 @@ class CdcV2Window(GuardOpsMixin, v1.CdcMainWindow):
         layout.addLayout(device_row)
 
         connection_actions = EqualActionRow(spacing=6)
-        self.connection_actions_row = connection_actions
         self.tunnel_button_widget = _role(QPushButton("Connect"), "primary")
         self.tunnel_button_widget.setObjectName("ConnectionAction")
         self.tunnel_button_widget.setFixedHeight(PRIMARY_ACTION_HEIGHT)
@@ -3568,10 +3551,6 @@ class CdcV2Window(GuardOpsMixin, v1.CdcMainWindow):
 
     def _resize_embedded_mirror(self):
         self.mirror_frame._layout_content()
-
-    def _refit_mirror(self):
-        self.mirror_frame._layout_content()
-        self.status_var.set("Mirror fitted without cropping")
 
     def _refresh_mirror_source_size(self, proc=None, generation=None):
         if proc is not None and not self._is_current_mirror(proc, generation):

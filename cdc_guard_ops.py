@@ -45,7 +45,6 @@ AI_SETTINGS_PREFS_DIR = (
 AI_SETTINGS_PREFS_PATH = (
     f"{AI_SETTINGS_PREFS_DIR}/{AI_SETTINGS_PACKAGE}_preferences.xml"
 )
-AI_SETTINGS_PREFS_BACKUP_PATH = f"{AI_SETTINGS_PREFS_PATH}.bak"
 
 
 def toggle_display(item, supported=None, preference_booleans=None):

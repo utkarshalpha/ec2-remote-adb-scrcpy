@@ -1,6 +1,5 @@
 """Tests for key storage and the local/leased port split."""
 
-import os
 from pathlib import Path
 import socket
 import sys

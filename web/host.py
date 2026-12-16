@@ -27,9 +27,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,7 +134,6 @@ class _MessageBoxRouter:
         # The page asks before it calls; the answer travels with the request.
         return current_host() is not None and _confirmed()
 
-    askokcancel = askyesno
 
 
 class _FileDialogRouter:

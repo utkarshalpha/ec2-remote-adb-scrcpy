@@ -25,7 +25,6 @@ import cdc_v2 as base
 
 
 MAC_APP_VERSION = "2.8.0"
-MAC_BUNDLE_ID = "ai.convrse.device-control"
 
 
 def configure_source_runtime():
@@ -110,13 +109,6 @@ class MacCdcWindow(base.CdcV2Window):
                     action.setMenuRole(QAction.MenuRole.AboutRole)
                 elif plain == "Refresh device":
                     action.setShortcut(QKeySequence("Ctrl+R"))
-
-    def _hide_menu_bar(self):
-        """Native Mac menus are intentionally always available."""
-        return
-
-    def _hide_menu_after_action(self):
-        return
 
     def _toggle_menu_bar(self):
         return
